@@ -17,6 +17,14 @@ export class MatchService {
         const matchRepository = AppDataSource.getRepository(Match);
         const categoryRepository = AppDataSource.getRepository(Category);
 
+        const parsedHalfDuration =
+            matchData.halfDuration !== undefined &&
+            matchData.halfDuration !== null &&
+            matchData.halfDuration !== '' &&
+            !isNaN(Number(matchData.halfDuration))
+                ? parseInt(String(matchData.halfDuration), 10)
+                : undefined;
+
         let match: Match;
         if (matchData.id) {
             match = await matchRepository.findOneOrFail({ where: { id: matchData.id } });
@@ -27,9 +35,14 @@ export class MatchService {
             match.isHomeMatch = matchData.isHomeMatch;
             match.isAwayMatch = matchData.isAwayMatch;
             match.type = matchData.type;
-            match.halfDuration = matchData.halfDuration;
+            if (parsedHalfDuration !== undefined) {
+                match.halfDuration = parsedHalfDuration;
+            }
         } else {
-            match = matchRepository.create(matchData as Match);
+            match = matchRepository.create({
+                ...matchData,
+                halfDuration: parsedHalfDuration ?? 45
+            } as Match);
         }
 
         if (categoryId) {
