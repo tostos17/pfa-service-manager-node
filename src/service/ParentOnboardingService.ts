@@ -169,7 +169,7 @@ export class ParentOnboardingService {
             throw new AppError(`Parent profile not found for ID: ${parentId}`, 404, 'Not Found');
         }
 
-        const consentStatement = `I, ${parent.title ? parent.title + ' ' : ''}${parent.firstName} ${parent.lastName}, hereby give my consent for my child/ward to participate in all activities organised by the Football Academy. I confirm that the information provided in this form is accurate and complete to the best of my knowledge. I understand that my personal data will be held securely and used solely for the administration of the Academy's programmes. I agree to inform the Academy promptly of any changes to the information provided herein.`;
+        const consentStatement = `I consent to my child taking part in the sport development training. My child and I agree to adhere to the code of conduct as set out by the management and also understand that injuries might occur during training and matches. A photographer/video operator may be present to take images which the sport development may use globally for promotional purposes. I give permission for my child to be photographed/filmed. (Yes / No)`;
 
         return {
             formData: {
