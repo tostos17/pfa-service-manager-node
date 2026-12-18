@@ -1,5 +1,6 @@
-import { Entity, PrimaryColumn, Column, OneToOne, JoinColumn } from 'typeorm';
+import { Entity, PrimaryColumn, Column, OneToOne, ManyToOne, JoinColumn } from 'typeorm';
 import { User } from './User';
+import { Centre } from './Centre';
 
 @Entity('coaches')
 export class Coach {
@@ -30,4 +31,8 @@ export class Coach {
     @OneToOne(() => User, (user) => user.coach, { onDelete: 'CASCADE' })
     @JoinColumn({ name: 'id' })
     user!: User;
+
+    @ManyToOne(() => Centre, { nullable: false })
+    @JoinColumn({ name: 'centre_id' })
+    centre!: Centre;
 }

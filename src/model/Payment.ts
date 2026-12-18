@@ -2,6 +2,7 @@ import { Entity, PrimaryGeneratedColumn, Column, ManyToOne, JoinColumn, OneToMan
 import { Account } from './Account';
 import { Term } from './Term';
 import { PaymentAllocation } from './PaymentAllocation';
+import { Centre } from './Centre';
 
 @Entity('payments')
 export class Payment {
@@ -24,6 +25,10 @@ export class Payment {
     @ManyToOne(() => Term, { nullable: false })
     @JoinColumn({ name: 'term_id' })
     term!: Term;
+
+    @ManyToOne(() => Centre, { nullable: false })
+    @JoinColumn({ name: 'centre_id' })
+    centre!: Centre;
 
     @OneToMany(() => PaymentAllocation, (allocation) => allocation.payment)
     allocations!: PaymentAllocation[];

@@ -1,5 +1,6 @@
 import { Entity, PrimaryGeneratedColumn, Column, ManyToOne, JoinColumn, BeforeInsert, BeforeUpdate } from 'typeorm';
 import { Term } from './Term';
+import { Centre } from './Centre';
 
 @Entity('academy_expenses')
 export class AcademyExpense {
@@ -30,6 +31,10 @@ export class AcademyExpense {
     @ManyToOne(() => Term, { nullable: false })
     @JoinColumn({ name: 'term_id' })
     term!: Term;
+
+    @ManyToOne(() => Centre, { nullable: true })
+    @JoinColumn({ name: 'centre_id' })
+    centre?: Centre | null;
 
     @Column({ name: 'recorded_by_admin_id', type: 'bigint', nullable: false })
     recordedByAdminId!: number;

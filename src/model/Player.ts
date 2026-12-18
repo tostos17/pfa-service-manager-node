@@ -3,6 +3,7 @@ import { User } from './User';
 import { Parent } from './Parent';
 import { PlayerProfile } from './PlayerProfile';
 import { Account } from './Account';
+import { Centre } from './Centre';
 
 @Entity('players')
 export class Player {
@@ -51,6 +52,10 @@ export class Player {
     @ManyToOne(() => Parent, { nullable: true })
     @JoinColumn({ name: 'parent_id' })
     parent?: Parent;
+
+    @ManyToOne(() => Centre, { nullable: false })
+    @JoinColumn({ name: 'centre_id' })
+    centre!: Centre;
 
     @OneToOne(() => User, (user) => user.player, { onDelete: 'CASCADE' })
     @JoinColumn({ name: 'id' })

@@ -1,5 +1,6 @@
-import { Entity, PrimaryGeneratedColumn, Column, OneToMany } from 'typeorm';
+import { Entity, PrimaryGeneratedColumn, Column, OneToMany, ManyToOne, JoinColumn } from 'typeorm';
 import { TrainingAttendance } from './TrainingAttendance';
+import { Centre } from './Centre';
 
 @Entity('training_sessions')
 export class TrainingSession {
@@ -23,6 +24,16 @@ export class TrainingSession {
 
     @Column({ length: 30, default: 'SCHEDULED' })
     status!: string; // SCHEDULED, COMPLETED, CANCELLED
+
+    @Column({ length: 20, default: 'CENTRE' })
+    scope!: 'CENTRE' | 'ALL_CENTRES';
+
+    @ManyToOne(() => Centre, { nullable: true })
+    @JoinColumn({ name: 'centre_id' })
+    centre?: Centre | null;
+
+    @Column({ length: 255, nullable: true })
+    venue?: string | null;
 
     @OneToMany(() => TrainingAttendance, (attendance) => attendance.trainingSession, { cascade: true })
     attendanceLines!: TrainingAttendance[];

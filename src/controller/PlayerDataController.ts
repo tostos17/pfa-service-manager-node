@@ -28,9 +28,21 @@ router.get('/', authenticateJwt, requireRoles(['ADMIN', 'DIRECTOR']), async (req
     try {
         const page = parseInt(req.query.page as string || '0');
         const size = parseInt(req.query.size as string || '20');
+        const centreId = req.query.centreId ? parseInt(req.query.centreId as string) : undefined;
 
-        const result = await playerDataService.getPlayers(page, size);
+        const result = await playerDataService.getPlayers(page, size, centreId);
         return res.json({ success: true, body: result });
+    } catch (err) {
+        next(err);
+    }
+});
+
+router.put('/:id/centre', authenticateJwt, requireRoles(['ADMIN', 'DIRECTOR']), async (req, res, next) => {
+    try {
+        const id = parseInt(req.params.id);
+        const { centreId } = req.body;
+        const result = await playerDataService.updatePlayerCentre(id, centreId);
+        return res.json({ success: true, body: result, message: 'Player centre updated successfully' });
     } catch (err) {
         next(err);
     }

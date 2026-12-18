@@ -1,6 +1,7 @@
 import { Entity, PrimaryGeneratedColumn, Column, ManyToOne, JoinColumn, BeforeInsert } from 'typeorm';
 import { Account } from './Account';
 import { Term } from './Term';
+import { Centre } from './Centre';
 
 @Entity('invoices')
 export class Invoice {
@@ -14,6 +15,19 @@ export class Invoice {
     @ManyToOne(() => Term, { nullable: false })
     @JoinColumn({ name: 'term_id' })
     term!: Term;
+
+    @ManyToOne(() => Centre, { nullable: false })
+    @JoinColumn({ name: 'centre_id' })
+    centre!: Centre;
+
+    @Column({ name: 'gross_amount', type: 'numeric', precision: 12, scale: 2, nullable: true })
+    grossAmount?: number | null;
+
+    @Column({ name: 'discount_percent', type: 'double precision', default: 0.0 })
+    discountPercent!: number;
+
+    @Column({ name: 'discount_amount', type: 'numeric', precision: 12, scale: 2, default: 0.0 })
+    discountAmount!: number;
 
     @Column({ name: 'total_amount', type: 'numeric', precision: 12, scale: 2, nullable: false })
     totalAmount!: number;

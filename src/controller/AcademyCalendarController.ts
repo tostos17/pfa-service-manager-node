@@ -31,7 +31,7 @@ router.post('/sessions', async (req, res, next) => {
         const endDate = (req.body?.endDate || req.query.endDate) as string;
         const activities = (req.body?.activities || req.query.activities) as string | undefined;
         const savedSession = await academyCalendarService.initializeNewSession(name, startDate, endDate, activities);
-        return res.send(`Session ${savedSession.name} initialized cleanly with 3 terms.`);
+        return res.send(`Session ${savedSession.name} initialized with Foundation, Development, and Championship Phases.`);
     } catch (err) {
         next(err);
     }

@@ -6,7 +6,7 @@ const router = Router();
 
 /**
  * POST /api/v1/onboarding/parent/generate-key
- * DIRECTOR ONLY — Enter a parent's phone number to generate a one-time access key.
+ * DIRECTOR & ADMIN — Enter a parent's phone number to generate a one-time access key.
  *
  * Body: { phone: string }
  * Returns: { accessKey, phone, expiresAt }
@@ -14,7 +14,7 @@ const router = Router();
 router.post(
     '/parent/generate-key',
     authenticateJwt,
-    requireRoles(['DIRECTOR']),
+    requireRoles(['DIRECTOR', 'ADMIN']),
     async (req: AuthenticatedRequest, res: Response, next: NextFunction) => {
         try {
             const { phone } = req.body;

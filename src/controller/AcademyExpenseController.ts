@@ -1,14 +1,14 @@
 import { Router } from 'express';
 import { academyExpenseService } from '../service/AcademyExpenseService';
-import { authenticateJwt, requireRoles } from '../middleware/auth';
+import { authenticateJwt, requireRoles, AuthenticatedRequest } from '../middleware/auth';
 
 const router = Router();
 
 router.use(authenticateJwt, requireRoles(['ADMIN', 'DIRECTOR']));
 
-router.post('/', async (req, res, next) => {
+router.post('/', async (req: AuthenticatedRequest, res, next) => {
     try {
-        const currentAuthenticatedAdminId = 1; // Simulation placeholder matched with Java implementation
+        const currentAuthenticatedAdminId = req.user?.id || 1;
         const result = await academyExpenseService.recordExpense(req.body, currentAuthenticatedAdminId);
         return res.json({ success: true, body: result });
     } catch (err) {
@@ -16,9 +16,9 @@ router.post('/', async (req, res, next) => {
     }
 });
 
-router.patch('/:id/status', async (req, res, next) => {
+router.patch('/:id/status', async (req: AuthenticatedRequest, res, next) => {
     try {
-        const currentAuthenticatedAdminId = 1;
+        const currentAuthenticatedAdminId = req.user?.id || 1;
         const status = (req.body.status || req.query.status) as string;
         const result = await academyExpenseService.evaluateExpenseStatus(
             parseInt(req.params.id),
@@ -37,8 +37,9 @@ router.get('/', async (req, res, next) => {
         const category = (req.body.category || req.query.category) as string | undefined;
         const startDate = (req.body.startDate || req.query.startDate) as string | undefined;
         const endDate = (req.body.endDate || req.query.endDate) as string | undefined;
+        const centreId = (req.body.centreId ?? req.query.centreId) as string | undefined;
 
-        const result = await academyExpenseService.fetchFilteredLedger(status, category, startDate, endDate);
+        const result = await academyExpenseService.fetchFilteredLedger(status, category, startDate, endDate, centreId);
         return res.json({ success: true, body: result });
     } catch (err) {
         next(err);
@@ -47,7 +48,8 @@ router.get('/', async (req, res, next) => {
 
 router.get('/audit/terms/:termId', async (req, res, next) => {
     try {
-        const result = await academyExpenseService.computeTermFinancialAudit(parseInt(req.params.termId));
+        const centreId = req.query.centreId as string | undefined;
+        const result = await academyExpenseService.computeTermFinancialAudit(parseInt(req.params.termId), centreId);
         return res.json({ success: true, body: result });
     } catch (err) {
         next(err);

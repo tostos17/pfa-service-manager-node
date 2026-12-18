@@ -158,7 +158,7 @@ export class ParentProfileService {
 
     private mapToInvoiceResponse(invoice: Invoice) {
         const player = invoice.account ? invoice.account.player : null;
-        const termName = invoice.term ? `${invoice.term.session.name} - ${invoice.term.name} TERM` : 'N/A';
+        const termName = invoice.term ? `${invoice.term.session.name} - ${invoice.term.name}` : 'N/A';
         return {
             invoiceId: Number(invoice.id),
             accountId: invoice.account ? Number(invoice.account.id) : null,
@@ -176,7 +176,7 @@ export class ParentProfileService {
 
     private mapToPaymentHistoryResponse(payment: Payment) {
         const player = payment.account ? payment.account.player : null;
-        const termName = payment.term ? `${payment.term.session.name} - ${payment.term.name} TERM` : 'N/A';
+        const termName = payment.term ? `${payment.term.session.name} - ${payment.term.name}` : 'N/A';
         return {
             paymentId: Number(payment.id),
             amountPaid: parseFloat(payment.amountPaid.toString()),

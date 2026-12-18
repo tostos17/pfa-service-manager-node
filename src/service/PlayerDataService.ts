@@ -2,6 +2,8 @@ import { AppDataSource } from '../config/database';
 import { Player } from '../model/Player';
 import { User } from '../model/User';
 import { storageService } from './StorageService';
+import { centreService } from './CentreService';
+import { appCache, CACHE_KEYS } from '../config/cache';
 
 export class PlayerDataService {
     async updatePlayerPassport(playerId: string, fileBuffer: Buffer, fileName: string, fileMime: string) {
@@ -19,10 +21,15 @@ export class PlayerDataService {
         return newPassportUrl;
     }
 
-    async getPlayers(pageNumber: number = 0, pageSize: number = 20) {
+    async getPlayers(pageNumber: number = 0, pageSize: number = 20, centreId?: number) {
         const playerRepository = AppDataSource.getRepository(Player);
+        const where: any = {};
+        if (centreId !== undefined && !isNaN(centreId)) {
+            where.centre = { id: centreId };
+        }
         const [players, total] = await playerRepository.findAndCount({
-            relations: ['parent'],
+            where,
+            relations: ['parent', 'centre'],
             order: { registrationDate: 'DESC' },
             skip: pageNumber * pageSize,
             take: pageSize
@@ -38,6 +45,9 @@ export class PlayerDataService {
             phone: player.phone || null,
             dateOfBirth: player.dateOfBirth,
             parentName: player.parent ? `${player.parent.firstName} ${player.parent.lastName}` : null,
+            centreId: player.centre ? Number(player.centre.id) : null,
+            centreCode: player.centre ? player.centre.code : null,
+            centreName: player.centre ? player.centre.name : null,
             healthy: player.healthy,
             healthConcernDescription: player.healthConcernDescription || null,
             passportUrl: player.passportUrl || null,
@@ -52,6 +62,26 @@ export class PlayerDataService {
             },
             totalElements: total,
             totalPages: Math.ceil(total / pageSize)
+        };
+    }
+
+    async updatePlayerCentre(id: number, centreId: number | string) {
+        const playerRepository = AppDataSource.getRepository(Player);
+        const player = await playerRepository.findOne({ where: { id }, relations: ['centre'] });
+        if (!player) {
+            throw new Error(`Player not found with ID: ${id}`);
+        }
+        const newCentre = await centreService.resolveCentreOrDefault(centreId);
+        player.centre = newCentre;
+        await playerRepository.save(player);
+        appCache.del(CACHE_KEYS.LEDGER_SUMMARY);
+
+        return {
+            id: Number(player.id),
+            playerId: player.playerId,
+            centreId: Number(newCentre.id),
+            centreCode: newCentre.code,
+            centreName: newCentre.name
         };
     }
 

@@ -10,6 +10,10 @@ import { Admin } from '../model/Admin';
 import { Director } from '../model/Director';
 import { Parent } from '../model/Parent';
 import { storageService } from './StorageService';
+import { centreService } from './CentreService';
+import { financialAuditService } from './FinancialAuditService';
+import { appCache, CACHE_KEYS } from '../config/cache';
+import { isCrossCentreRole } from '../middleware/auth';
 import bcrypt from 'bcryptjs';
 import jwt from 'jsonwebtoken';
 import { randomUUID } from 'crypto';
@@ -66,7 +70,7 @@ export class AuthService {
         const userRepository = AppDataSource.getRepository(User);
         const user = await userRepository.findOne({
             where: { username: request.username },
-            relations: ['roles']
+            relations: ['roles', 'coach', 'coach.centre']
         });
 
         if (!user) {
@@ -82,8 +86,13 @@ export class AuthService {
             throw new AppError('User account is disabled', 401, 'Unauthorized');
         }
 
+        const roleNames = user.roles.map((r) => r.name);
+        const crossCentre = isCrossCentreRole(roleNames);
+        const centreId = !crossCentre && user.coach?.centre ? Number(user.coach.centre.id) : null;
+        const centreName = !crossCentre && user.coach?.centre ? user.coach.centre.name : null;
+
         const token = jwt.sign(
-            { id: user.id, username: user.username, roles: user.roles.map((r) => r.name) },
+            { id: user.id, username: user.username, roles: roleNames, centreId, centreName },
             process.env.JWT_SECRET || 'supersecretkeyformigratedpfaapp',
             { expiresIn: '24h' }
         );
@@ -92,7 +101,9 @@ export class AuthService {
             token,
             username: user.username,
             requirePasswordChange: user.requirePasswordChange,
-            roles: user.roles.map((r) => r.name)
+            roles: roleNames,
+            centreId,
+            centreName
         };
     }
 
@@ -119,6 +130,8 @@ export class AuthService {
             employeeId = `COA-${currentYear}-${paddedSeqNum}`;
         }
 
+        const assignedCentre = await centreService.resolveCentreOrDefault(request.centreId);
+
         const rawPassword = request.password || this.defaultPass;
         const hashedPassword = await bcrypt.hash(rawPassword, 10);
         const user = userRepository.create({
@@ -138,12 +151,19 @@ export class AuthService {
             specialization: request.specialization || null,
             employeeId: employeeId,
             licenseLevel: request.licenseLevel || null,
+            centre: assignedCentre,
             user: savedUser
         });
         await AppDataSource.getRepository(Coach).save(coach);
 
         const token = jwt.sign(
-            { id: savedUser.id, username: savedUser.username, roles: savedUser.roles.map((r) => r.name) },
+            {
+                id: savedUser.id,
+                username: savedUser.username,
+                roles: savedUser.roles.map((r) => r.name),
+                centreId: Number(assignedCentre.id),
+                centreName: assignedCentre.name
+            },
             process.env.JWT_SECRET || 'supersecretkeyformigratedpfaapp',
             { expiresIn: '24h' }
         );
@@ -176,6 +196,8 @@ export class AuthService {
             }
         }
 
+        const assignedCentre = await centreService.resolveCentreOrDefault(request.centreId);
+
         const uniquePlayerId = randomUUID();
         let uploadedUrl = '';
         if (fileBuffer && fileName && fileMime) {
@@ -195,7 +217,7 @@ export class AuthService {
             id: Number(savedUser.id),
             playerId: uniquePlayerId,
             firstName: request.firstName,
-            middleName: request.middleName,
+            middleName: request.middleName || '',
             lastName: request.lastName,
             email: request.email,
             phone: request.phone,
@@ -207,6 +229,7 @@ export class AuthService {
             healthConcernDescription: request.healthConcernDescription,
             passportUrl: uploadedUrl || undefined,
             parent: linkedParent,
+            centre: assignedCentre,
             user: savedUser,
             registrationDate: new Date().toISOString().split('T')[0]
         });
@@ -227,9 +250,10 @@ export class AuthService {
         const firstInitial = player.firstName.substring(0, 1).toUpperCase();
         const cleanedLastName = player.lastName.replace(/\s+/g, '').toUpperCase();
         const currentYear = new Date().getFullYear();
-        const personalizedAccountId = `PFA-${cleanedLastName}-${firstInitial}-${currentYear}-${shortRandom}`;
+        const personalizedAccountId = `PFA-${assignedCentre.code}-${cleanedLastName}-${firstInitial}-${currentYear}-${shortRandom}`;
 
         const initialAccount = AppDataSource.getRepository(Account).create({
+            id: Number(savedPlayer.id),
             accountId: personalizedAccountId,
             status: true,
             player: savedPlayer,
@@ -237,7 +261,11 @@ export class AuthService {
             discounted: request.discounted === 'true' || request.discounted === true,
             percentDiscount: (request.discounted === 'true' || request.discounted === true) ? parseFloat(request.percentDiscount || '0') : 0.0
         });
-        await AppDataSource.getRepository(Account).save(initialAccount);
+        const savedAccount = await AppDataSource.getRepository(Account).save(initialAccount);
+
+        // Automatically bill active-phase tuition (with centre fee & child discount applied)
+        await financialAuditService.generateTuitionInvoiceForPlayer(savedAccount, assignedCentre);
+        appCache.del(CACHE_KEYS.LEDGER_SUMMARY);
 
         return { message: `User ${user.username} successfully registered` };
     }

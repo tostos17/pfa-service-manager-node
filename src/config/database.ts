@@ -38,6 +38,8 @@ import { MatchVideo } from '../model/MatchVideo';
 import { TrainingSession } from '../model/TrainingSession';
 import { TrainingAttendance } from '../model/TrainingAttendance';
 import { ParentOnboardingToken } from '../model/ParentOnboardingToken';
+import { Centre } from '../model/Centre';
+import { PlayerAssessment } from '../model/PlayerAssessment';
 
 import { DataSourceOptions } from 'typeorm';
 
@@ -47,7 +49,7 @@ const entities = [
     AttendanceEvent, PlayerAttendanceLine, AcademyExpense, InformationHub,
     Match, MatchEvent, MatchStateEvent, FreekickEvent, CardEvent, CornerEvent,
     Goal, Substitution, MatchPhoto, MatchVideo, TrainingSession, TrainingAttendance,
-    ParentOnboardingToken
+    ParentOnboardingToken, Centre, PlayerAssessment
 ];
 
 const connectionOptions: DataSourceOptions = process.env.DATABASE_URL

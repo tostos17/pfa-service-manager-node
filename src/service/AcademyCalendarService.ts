@@ -4,6 +4,21 @@ import { Term } from '../model/Term';
 import { financialAuditService } from './FinancialAuditService';
 import { appCache, CACHE_KEYS } from '../config/cache';
 
+export const PROGRESSION_PHASES = [
+    'Foundation Phase',
+    'Development Phase',
+    'Championship Phase'
+] as const;
+
+const PHASE_ORDER_MAP: Record<string, number> = {
+    'foundation phase': 1,
+    'first': 1,
+    'development phase': 2,
+    'second': 2,
+    'championship phase': 3,
+    'third': 3
+};
+
 export class AcademyCalendarService {
     async fetchSessionsFromCurrentForward() {
         const cached = appCache.get<any[]>(CACHE_KEYS.ACTIVE_SESSION_TERMS);
@@ -63,12 +78,18 @@ export class AcademyCalendarService {
 
         await sessionRepository.save(session);
 
-        const firstTerm = termRepository.create({ name: 'FIRST', isCurrentActive: false, session, startDate, endDate });
-        const secondTerm = termRepository.create({ name: 'SECOND', isCurrentActive: false, session, startDate, endDate });
-        const thirdTerm = termRepository.create({ name: 'THIRD', isCurrentActive: false, session, startDate, endDate });
+        const phases = PROGRESSION_PHASES.map((phaseName) =>
+            termRepository.create({
+                name: phaseName,
+                isCurrentActive: false,
+                session,
+                startDate,
+                endDate
+            })
+        );
 
-        session.terms = [firstTerm, secondTerm, thirdTerm];
-        await termRepository.save([firstTerm, secondTerm, thirdTerm]);
+        session.terms = phases;
+        await termRepository.save(phases);
 
         appCache.del([CACHE_KEYS.ACTIVE_SESSION_TERMS, CACHE_KEYS.LEDGER_SUMMARY]);
 
@@ -104,11 +125,16 @@ export class AcademyCalendarService {
         targetSession.isActive = true;
         await sessionRepository.save(targetSession);
 
-        const firstTerm = targetSession.terms.find((t) => t.name.toLowerCase() === 'first');
-        if (firstTerm) {
-            firstTerm.isCurrentActive = true;
-            await termRepository.save(firstTerm);
-            await financialAuditService.generateTuitionInvoicesForTerm(firstTerm);
+        const openingPhase =
+            targetSession.terms.find((t) => {
+                const lower = t.name.toLowerCase();
+                return lower === 'foundation phase' || lower === 'first';
+            }) || targetSession.terms[0];
+
+        if (openingPhase) {
+            openingPhase.isCurrentActive = true;
+            await termRepository.save(openingPhase);
+            await financialAuditService.generateTuitionInvoicesForTerm(openingPhase);
         }
 
         appCache.del([CACHE_KEYS.ACTIVE_SESSION_TERMS, CACHE_KEYS.LEDGER_SUMMARY]);
@@ -194,7 +220,14 @@ export class AcademyCalendarService {
     }
 
     private convertToDto(session: Session) {
-        const terms = (session.terms || []).map((term) => ({
+        const sortedTerms = [...(session.terms || [])].sort((a, b) => {
+            const orderA = PHASE_ORDER_MAP[a.name.trim().toLowerCase()] ?? 99;
+            const orderB = PHASE_ORDER_MAP[b.name.trim().toLowerCase()] ?? 99;
+            if (orderA !== orderB) return orderA - orderB;
+            return Number(a.id) - Number(b.id);
+        });
+
+        const terms = sortedTerms.map((term) => ({
             id: Number(term.id),
             name: term.name,
             isCurrentActive: term.isCurrentActive,

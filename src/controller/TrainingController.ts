@@ -3,24 +3,48 @@ import { trainingService } from '../service/TrainingService';
 import { AppDataSource } from '../config/database';
 import { Coach } from '../model/Coach';
 import { TrainingSession } from '../model/TrainingSession';
-import { authenticateJwt, requireRoles, AuthenticatedRequest } from '../middleware/auth';
+import { authenticateJwt, requireRoles, AuthenticatedRequest, isCrossCentreRole } from '../middleware/auth';
 
 const router = Router();
 
+async function resolveCoachCentreId(req: AuthenticatedRequest): Promise<number | null> {
+    if (isCrossCentreRole(req.user?.roles)) {
+        return null;
+    }
+    if (req.user?.centreId) {
+        return Number(req.user.centreId);
+    }
+    if (req.user?.id) {
+        const coach = await AppDataSource.getRepository(Coach).findOne({
+            where: { id: req.user.id },
+            relations: ['centre']
+        });
+        if (coach?.centre) {
+            return Number(coach.centre.id);
+        }
+    }
+    return null;
+}
+
 // Schedule a new training session
-router.post('/', authenticateJwt, requireRoles(['ADMIN', 'DIRECTOR', 'COACH']), async (req, res, next) => {
+router.post('/', authenticateJwt, requireRoles(['ADMIN', 'DIRECTOR', 'COACH']), async (req: AuthenticatedRequest, res, next) => {
     try {
-        const result = await trainingService.createSession(req.body);
+        const isCrossCentre = isCrossCentreRole(req.user?.roles);
+        const coachCentreId = await resolveCoachCentreId(req);
+        const result = await trainingService.createSession(req.body, { isCrossCentre, coachCentreId });
         return res.status(201).json({ success: true, body: result, message: 'Training session scheduled successfully' });
     } catch (err) {
         next(err);
     }
 });
 
-// Retrieve all training sessions
-router.get('/', authenticateJwt, async (req, res, next) => {
+// Retrieve training sessions (centre-scoped for coaches, filterable for Admin/Director)
+router.get('/', authenticateJwt, async (req: AuthenticatedRequest, res, next) => {
     try {
-        const result = await trainingService.getAllSessions();
+        const coachCentreId = await resolveCoachCentreId(req);
+        const centreId = req.query.centreId ? parseInt(req.query.centreId as string) : undefined;
+        const scope = req.query.scope as string | undefined;
+        const result = await trainingService.getAllSessions({ centreId, scope, coachCentreId });
         return res.json({ success: true, body: result });
     } catch (err) {
         next(err);
@@ -31,12 +55,14 @@ router.get('/', authenticateJwt, async (req, res, next) => {
 router.get('/coaches', authenticateJwt, async (req, res, next) => {
     try {
         const coachRepository = AppDataSource.getRepository(Coach);
-        const coaches = await coachRepository.find();
+        const coaches = await coachRepository.find({ relations: ['centre'] });
         const mapped = coaches.map(c => ({
             id: Number(c.id),
             firstName: c.firstName,
             lastName: c.lastName,
-            employeeId: c.employeeId
+            employeeId: c.employeeId,
+            centreId: c.centre ? Number(c.centre.id) : null,
+            centreName: c.centre ? c.centre.name : null
         }));
         return res.json({ success: true, body: mapped });
     } catch (err) {
@@ -45,10 +71,11 @@ router.get('/coaches', authenticateJwt, async (req, res, next) => {
 });
 
 // Retrieve a single training session's details and rosters
-router.get('/:id', authenticateJwt, async (req, res, next) => {
+router.get('/:id', authenticateJwt, async (req: AuthenticatedRequest, res, next) => {
     try {
         const id = parseInt(req.params.id);
-        const result = await trainingService.getSessionById(id);
+        const coachCentreId = await resolveCoachCentreId(req);
+        const result = await trainingService.getSessionById(id, coachCentreId);
         return res.json({ success: true, body: result });
     } catch (err) {
         next(err);
@@ -60,19 +87,24 @@ router.post('/:id/attendance', authenticateJwt, requireRoles(['ADMIN', 'DIRECTOR
     try {
         const id = parseInt(req.params.id);
         const sessionRepo = AppDataSource.getRepository(TrainingSession);
-        const session = await sessionRepo.findOne({ where: { id } });
+        const session = await sessionRepo.findOne({ where: { id }, relations: ['centre'] });
 
         if (!session) {
             return res.status(404).json({ success: false, error: 'Not Found', message: `Training session not found with ID: ${id}` });
         }
 
+        const coachCentreId = await resolveCoachCentreId(req);
+        if (coachCentreId && (session.scope || 'CENTRE') === 'CENTRE' && Number(session.centre?.id) !== coachCentreId) {
+            return res.status(403).json({
+                success: false,
+                error: 'Forbidden',
+                message: 'Coaches can only record attendance for their assigned centre or All-Centres special sessions.'
+            });
+        }
+
         const isEnded = trainingService.isSessionEnded(session);
         if (isEnded) {
-            const userRoles = (req.user?.roles || []).map((r: string) => r.toUpperCase());
-            const isAdminOrDirector = userRoles.some((r: string) =>
-                r === 'ADMIN' || r === 'ROLE_ADMIN' ||
-                r === 'DIRECTOR' || r === 'ROLE_DIRECTOR'
-            );
+            const isAdminOrDirector = isCrossCentreRole(req.user?.roles);
 
             if (!isAdminOrDirector) {
                 return res.status(403).json({
@@ -95,6 +127,20 @@ router.post('/:id/attendance', authenticateJwt, requireRoles(['ADMIN', 'DIRECTOR
 router.post('/:id/end', authenticateJwt, requireRoles(['ADMIN', 'DIRECTOR', 'COACH']), async (req: AuthenticatedRequest, res, next) => {
     try {
         const id = parseInt(req.params.id);
+        const sessionRepo = AppDataSource.getRepository(TrainingSession);
+        const session = await sessionRepo.findOne({ where: { id }, relations: ['centre'] });
+        if (!session) {
+            return res.status(404).json({ success: false, error: 'Not Found', message: `Training session not found with ID: ${id}` });
+        }
+        const coachCentreId = await resolveCoachCentreId(req);
+        if (coachCentreId && (session.scope || 'CENTRE') === 'CENTRE' && Number(session.centre?.id) !== coachCentreId) {
+            return res.status(403).json({
+                success: false,
+                error: 'Forbidden',
+                message: 'Coaches can only conclude sessions for their assigned centre.'
+            });
+        }
+
         const { markUnrecordedAsAbsent } = req.body;
         const result = await trainingService.endSession(id, { markUnrecordedAsAbsent: Boolean(markUnrecordedAsAbsent) });
         return res.json({ success: true, body: result, message: 'Training session concluded successfully' });

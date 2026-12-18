@@ -6,8 +6,21 @@ export interface AuthenticatedRequest extends Request {
         id: number;
         username: string;
         roles: string[];
+        centreId?: number | null;
+        centreName?: string | null;
     };
 }
+
+export const isCrossCentreRole = (roles?: string[]): boolean => {
+    if (!roles || roles.length === 0) return false;
+    const normalized = roles.map((r) => r.toUpperCase());
+    return (
+        normalized.includes('ADMIN') ||
+        normalized.includes('ROLE_ADMIN') ||
+        normalized.includes('DIRECTOR') ||
+        normalized.includes('ROLE_DIRECTOR')
+    );
+};
 
 export const authenticateJwt = (req: AuthenticatedRequest, res: Response, next: NextFunction) => {
     let token = '';
@@ -27,6 +40,8 @@ export const authenticateJwt = (req: AuthenticatedRequest, res: Response, next: 
             id: number;
             username: string;
             roles: string[];
+            centreId?: number | null;
+            centreName?: string | null;
         };
         req.user = decoded;
         return next();

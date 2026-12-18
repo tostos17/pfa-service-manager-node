@@ -4,6 +4,7 @@ import { Coach } from '../model/Coach';
 import { Director } from '../model/Director';
 import { Admin } from '../model/Admin';
 import { authService } from './AuthService';
+import { centreService } from './CentreService';
 import { AppError } from '../error/AppError';
 
 export interface StaffDTO {
@@ -18,6 +19,9 @@ export interface StaffDTO {
     employeeId: string;
     specialization: string | null;
     licenseLevel: string | null;
+    centreId: number | null;
+    centreCode: string | null;
+    centreName: string | null;
     enabled: boolean;
     requirePasswordChange: boolean;
 }
@@ -28,7 +32,7 @@ export class StaffService {
 
         // Fetch users who have roles associated with staff: ADMIN, DIRECTOR, COACH
         const users = await userRepository.find({
-            relations: ['roles', 'coach', 'director', 'admin'],
+            relations: ['roles', 'coach', 'coach.centre', 'director', 'admin'],
             order: { id: 'DESC' }
         });
 
@@ -62,6 +66,9 @@ export class StaffService {
             const employeeId = u.coach?.employeeId || u.director?.employeeId || u.admin?.employeeId || `STF-${u.id}`;
             const specialization = u.coach?.specialization || null;
             const licenseLevel = u.coach?.licenseLevel || null;
+            const centreId = u.coach?.centre ? Number(u.coach.centre.id) : null;
+            const centreCode = u.coach?.centre?.code || null;
+            const centreName = u.coach?.centre?.name || null;
 
             return {
                 id: Number(u.id),
@@ -75,6 +82,9 @@ export class StaffService {
                 employeeId,
                 specialization,
                 licenseLevel,
+                centreId,
+                centreCode,
+                centreName,
                 enabled: u.enabled,
                 requirePasswordChange: u.requirePasswordChange
             };
@@ -101,7 +111,7 @@ export class StaffService {
         const userRepository = AppDataSource.getRepository(User);
         const user = await userRepository.findOne({
             where: { id },
-            relations: ['roles', 'coach', 'director', 'admin']
+            relations: ['roles', 'coach', 'coach.centre', 'director', 'admin']
         });
 
         if (!user) {
@@ -128,6 +138,9 @@ export class StaffService {
             employeeId: user.coach?.employeeId || user.director?.employeeId || user.admin?.employeeId || `STF-${user.id}`,
             specialization: user.coach?.specialization || null,
             licenseLevel: user.coach?.licenseLevel || null,
+            centreId: user.coach?.centre ? Number(user.coach.centre.id) : null,
+            centreCode: user.coach?.centre?.code || null,
+            centreName: user.coach?.centre?.name || null,
             enabled: user.enabled,
             requirePasswordChange: user.requirePasswordChange
         };
@@ -145,7 +158,7 @@ export class StaffService {
         const userRepository = AppDataSource.getRepository(User);
         const user = await userRepository.findOne({
             where: { id },
-            relations: ['roles', 'coach', 'director', 'admin']
+            relations: ['roles', 'coach', 'coach.centre', 'director', 'admin']
         });
 
         if (!user) {
@@ -175,6 +188,9 @@ export class StaffService {
             if (payload.specialization !== undefined) user.coach.specialization = payload.specialization;
             if (payload.licenseLevel !== undefined) user.coach.licenseLevel = payload.licenseLevel;
             if (payload.employeeId !== undefined) user.coach.employeeId = payload.employeeId;
+            if (payload.centreId !== undefined) {
+                user.coach.centre = await centreService.resolveCentreOrDefault(payload.centreId);
+            }
             await coachRepository.save(user.coach);
         } else if (user.director) {
             const directorRepository = AppDataSource.getRepository(Director);

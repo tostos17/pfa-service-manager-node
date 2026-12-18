@@ -4,11 +4,23 @@ import { authenticateJwt, requireRoles } from '../middleware/auth';
 
 const router = Router();
 
-// 1. Ledger Summary
+// 1. Ledger Summary (supports optional ?centreId=)
 router.get('/ledger-summary', authenticateJwt, requireRoles(['ADMIN', 'DIRECTOR']), async (req, res, next) => {
     try {
-        const result = await billingService.calculateActiveTermLedgerMatrix();
+        const centreId = req.query.centreId ? parseInt(req.query.centreId as string) : undefined;
+        const result = await billingService.calculateActiveTermLedgerMatrix(centreId);
         return res.json({ success: true, body: result, message: 'Ledger statement matrix loaded successfully.' });
+    } catch (err) {
+        next(err);
+    }
+});
+
+// 1b. Executive Multi-Centre Financial Overview (supports optional ?termId=)
+router.get('/overview', authenticateJwt, requireRoles(['ADMIN', 'DIRECTOR']), async (req, res, next) => {
+    try {
+        const termId = req.query.termId ? parseInt(req.query.termId as string) : undefined;
+        const result = await billingService.getFinancialOverview(termId);
+        return res.json({ success: true, body: result, message: 'Executive financial overview computed successfully.' });
     } catch (err) {
         next(err);
     }
@@ -20,8 +32,9 @@ router.get('/invoices', authenticateJwt, requireRoles(['ADMIN', 'DIRECTOR']), as
         const status = req.query.status as string | undefined;
         const session = req.query.session as string | undefined;
         const term = req.query.term as string | undefined;
+        const centreId = req.query.centreId ? parseInt(req.query.centreId as string) : undefined;
 
-        const result = await billingService.getAllInvoices(status, session, term);
+        const result = await billingService.getAllInvoices(status, session, term, centreId);
         return res.json({ success: true, body: result });
     } catch (err) {
         next(err);

@@ -6,9 +6,51 @@ import { TrainingSession } from '../model/TrainingSession';
 import { Invoice } from '../model/Invoice';
 import { Payment } from '../model/Payment';
 import { TrainingAttendance } from '../model/TrainingAttendance';
+import { PlayerAssessment } from '../model/PlayerAssessment';
+import { getPerformanceBand } from './AssessmentService';
 import { AppError } from '../error/AppError';
 
 export class PortalService {
+    private mapAssessmentForPortal(record: PlayerAssessment) {
+        const techniqueAvg = Math.round(((Number(record.ballControl) + Number(record.passing)) / 2) * 100) / 100;
+        const insightAvg =
+            Math.round(((Number(record.scanning) + Number(record.decision) + Number(record.positionalPlay)) / 3) * 100) / 100;
+        const speedAvg = Math.round(((Number(record.sprint) + Number(record.agility)) / 2) * 100) / 100;
+        const overallAverage = parseFloat(record.overallAverage.toString());
+
+        return {
+            id: Number(record.id),
+            playerDbId: record.player ? Number(record.player.id) : null,
+            playerId: record.player ? record.player.playerId : null,
+            playerName: record.player ? `${record.player.firstName} ${record.player.lastName}`.trim() : 'Unknown',
+            category: record.categoryName || record.player?.playerProfile?.category?.name || 'GENERAL',
+            centreId: record.centre ? Number(record.centre.id) : null,
+            centreCode: record.centre ? record.centre.code : null,
+            centreName: record.centre ? record.centre.name : null,
+            termId: record.term ? Number(record.term.id) : null,
+            termName: record.term ? record.term.name : 'N/A',
+            sessionName: record.term?.session ? record.term.session.name : 'N/A',
+            termDisplayName: record.term?.session ? `${record.term.session.name} - ${record.term.name}` : record.term?.name || 'N/A',
+            assessmentDate: record.assessmentDate,
+            assessorName: record.assessorName || 'Academy Coach',
+            ballControl: Number(record.ballControl),
+            passing: Number(record.passing),
+            scanning: Number(record.scanning),
+            decision: Number(record.decision),
+            positionalPlay: Number(record.positionalPlay),
+            sprint: Number(record.sprint),
+            agility: Number(record.agility),
+            techniqueAvg,
+            insightAvg,
+            speedAvg,
+            totalScore: Number(record.totalScore),
+            maxScore: 35,
+            overallAverage,
+            performanceBand: getPerformanceBand(overallAverage),
+            remarks: record.remarks || null
+        };
+    }
+
     // 1. Get Player Dashboard Data
     async getPlayerDashboard(userId: number) {
         const playerRepository = AppDataSource.getRepository(Player);
@@ -17,18 +59,30 @@ export class PortalService {
 
         const player = await playerRepository.findOne({
             where: { id: userId },
-            relations: ['playerProfile', 'playerProfile.category']
+            relations: ['playerProfile', 'playerProfile.category', 'centre']
         });
 
         if (!player) {
             throw new AppError('Player profile not found', 404, 'Not Found');
         }
 
-        // Fetch upcoming training sessions
-        const upcomingTrainings = await trainingRepository.find({
-            order: { date: 'ASC', startTime: 'ASC' },
-            take: 5
-        });
+        // Fetch upcoming training sessions for player's centre or ALL_CENTRES special sessions
+        const trainingQb = trainingRepository
+            .createQueryBuilder('ts')
+            .leftJoinAndSelect('ts.centre', 'centre')
+            .orderBy('ts.date', 'ASC')
+            .addOrderBy('ts.startTime', 'ASC')
+            .take(5);
+
+        if (player.centre) {
+            trainingQb.where("ts.scope = 'ALL_CENTRES' OR centre.id = :centreId", { centreId: Number(player.centre.id) });
+        }
+        const rawTrainings = await trainingQb.getMany();
+        const upcomingTrainings = rawTrainings.map((t) => ({
+            ...t,
+            centreId: t.centre ? Number(t.centre.id) : null,
+            centreName: t.centre ? t.centre.name : null
+        }));
 
         // Fetch matches in player's category, or all matches if category is null
         const categoryId = player.playerProfile?.category?.id;
@@ -52,6 +106,14 @@ export class PortalService {
             }
         });
 
+        // Fetch player's own assessment records
+        const rawAssessments = await AppDataSource.getRepository(PlayerAssessment).find({
+            where: { player: { id: userId } },
+            relations: ['player', 'player.playerProfile', 'player.playerProfile.category', 'centre', 'term', 'term.session'],
+            order: { assessmentDate: 'DESC', id: 'DESC' }
+        });
+        const assessments = rawAssessments.map((a) => this.mapAssessmentForPortal(a));
+
         return {
             player: {
                 id: player.id,
@@ -64,6 +126,9 @@ export class PortalService {
                 status: player.status,
                 registrationDate: player.registrationDate,
                 passportUrl: player.passportUrl || null,
+                centreId: player.centre ? Number(player.centre.id) : null,
+                centreCode: player.centre ? player.centre.code : null,
+                centreName: player.centre ? player.centre.name : null,
                 profile: player.playerProfile ? {
                     heightCm: player.playerProfile.heightCm,
                     weightKg: player.playerProfile.weightKg,
@@ -76,7 +141,8 @@ export class PortalService {
             },
             missedTrainingsCount,
             upcomingTrainings,
-            upcomingMatches
+            upcomingMatches,
+            assessments
         };
     }
 
@@ -95,37 +161,57 @@ export class PortalService {
             throw new AppError('Parent profile not found', 404, 'Not Found');
         }
 
-        // Fetch linked children
+        // Fetch linked children with account discount & centre details
         const children = await playerRepository.find({
             where: { parent: { id: userId } },
-            relations: ['playerProfile', 'playerProfile.category']
+            relations: ['playerProfile', 'playerProfile.category', 'centre', 'account']
         });
 
-        // Fetch invoices for all children
+        // Fetch invoices, payments, and assessments for all linked children
         const childrenIds = children.map(c => c.id);
         let invoices: any[] = [];
         let payments: any[] = [];
+        let assessments: any[] = [];
 
         if (childrenIds.length > 0) {
             const rawInvoices = await invoiceRepository.createQueryBuilder('invoice')
                 .leftJoinAndSelect('invoice.account', 'account')
                 .leftJoinAndSelect('account.player', 'player')
+                .leftJoinAndSelect('invoice.term', 'term')
+                .leftJoinAndSelect('term.session', 'session')
                 .where('account.id IN (:...ids)', { ids: childrenIds })
                 .orderBy('invoice.createdAt', 'DESC')
                 .getMany();
 
-            invoices = rawInvoices.map((inv) => ({
-                id: Number(inv.id),
-                invoiceNumber: `INV-${inv.id}`,
-                player: {
-                    id: inv.account?.player?.id,
-                    firstName: inv.account?.player?.firstName,
-                    lastName: inv.account?.player?.lastName
-                },
-                issueDate: inv.createdAt ? new Date(inv.createdAt).toISOString().split('T')[0] : '—',
-                amount: Number(inv.totalAmount),
-                status: inv.status
-            }));
+            invoices = rawInvoices.map((inv) => {
+                const netAmount = parseFloat(inv.totalAmount.toString());
+                const grossAmount = inv.grossAmount !== null && inv.grossAmount !== undefined
+                    ? parseFloat(inv.grossAmount.toString())
+                    : netAmount;
+                const discountPercent = Number(inv.discountPercent || 0);
+                const discountAmount = parseFloat((inv.discountAmount || 0).toString());
+                const amountDue = parseFloat(inv.amountDue.toString());
+
+                return {
+                    id: Number(inv.id),
+                    invoiceNumber: `INV-${inv.id}`,
+                    player: {
+                        id: inv.account?.player?.id,
+                        firstName: inv.account?.player?.firstName,
+                        lastName: inv.account?.player?.lastName
+                    },
+                    category: inv.category,
+                    description: inv.description || null,
+                    termDisplayName: inv.term?.session ? `${inv.term.session.name} - ${inv.term.name}` : inv.term?.name || 'N/A',
+                    issueDate: inv.createdAt ? new Date(inv.createdAt).toISOString().split('T')[0] : '—',
+                    grossAmount,
+                    discountPercent,
+                    discountAmount,
+                    amount: netAmount,
+                    amountDue,
+                    status: inv.status
+                };
+            });
 
             const rawPayments = await paymentRepository.createQueryBuilder('payment')
                 .leftJoinAndSelect('payment.account', 'account')
@@ -147,6 +233,21 @@ export class PortalService {
                 amount: Number(pay.amountPaid),
                 receiptUrl: `/finance/payments/${pay.id}/receipt`
             }));
+
+            const rawChildAssessments = await AppDataSource.getRepository(PlayerAssessment)
+                .createQueryBuilder('a')
+                .leftJoinAndSelect('a.player', 'player')
+                .leftJoinAndSelect('player.playerProfile', 'profile')
+                .leftJoinAndSelect('profile.category', 'category')
+                .leftJoinAndSelect('a.centre', 'centre')
+                .leftJoinAndSelect('a.term', 'term')
+                .leftJoinAndSelect('term.session', 'session')
+                .where('player.id IN (:...ids)', { ids: childrenIds })
+                .orderBy('a.assessmentDate', 'DESC')
+                .addOrderBy('a.id', 'DESC')
+                .getMany();
+
+            assessments = rawChildAssessments.map((a) => this.mapAssessmentForPortal(a));
         }
 
         return {
@@ -160,18 +261,47 @@ export class PortalService {
                 relationship: parent.relationship || null,
                 occupation: parent.occupation || null
             },
-            children: children.map(c => ({
-                id: c.id,
-                playerId: c.playerId,
-                firstName: c.firstName,
-                lastName: c.lastName,
-                status: c.status,
-                passportUrl: c.passportUrl || null,
-                position: c.playerProfile?.position || null,
-                category: c.playerProfile?.category?.name || 'GENERAL'
-            })),
+            children: children.map(c => {
+                const latest = assessments.find((a) => Number(a.playerDbId) === Number(c.id)) || null;
+                return {
+                    id: c.id,
+                    playerId: c.playerId,
+                    firstName: c.firstName,
+                    lastName: c.lastName,
+                    status: c.status,
+                    passportUrl: c.passportUrl || null,
+                    position: c.playerProfile?.position || null,
+                    category: c.playerProfile?.category?.name || 'GENERAL',
+                    centreId: c.centre ? Number(c.centre.id) : null,
+                    centreCode: c.centre ? c.centre.code : null,
+                    centreName: c.centre ? c.centre.name : null,
+                    discounted: Boolean(c.account?.discounted),
+                    percentDiscount: Number(c.account?.percentDiscount || 0),
+                    latestAssessment: latest
+                        ? {
+                              overallAverage: latest.overallAverage,
+                              totalScore: latest.totalScore,
+                              performanceBand: latest.performanceBand,
+                              assessmentDate: latest.assessmentDate,
+                              termDisplayName: latest.termDisplayName
+                          }
+                        : null
+                };
+            }),
+            financialSummary: {
+                totalGrossBilled: Math.round(invoices.reduce((s, i) => s + (Number(i.grossAmount) || 0), 0) * 100) / 100,
+                totalDiscountSavings: Math.round(invoices.reduce((s, i) => s + (Number(i.discountAmount) || 0), 0) * 100) / 100,
+                totalBilled: Math.round(invoices.reduce((s, i) => s + (Number(i.amount) || 0), 0) * 100) / 100,
+                totalPaid: Math.round(payments.reduce((s, p) => s + (Number(p.amount) || 0), 0) * 100) / 100,
+                totalOutstanding: Math.round(
+                    invoices
+                        .filter((i) => i.status !== 'SETTLED' && i.status !== 'PAID')
+                        .reduce((s, i) => s + (Number(i.amountDue) || 0), 0) * 100
+                ) / 100
+            },
             invoices,
-            payments
+            payments,
+            assessments
         };
     }
 
@@ -184,18 +314,30 @@ export class PortalService {
         // Verify the child belongs to this parent
         const child = await playerRepository.findOne({
             where: { id: childId, parent: { id: parentUserId } },
-            relations: ['playerProfile', 'playerProfile.category']
+            relations: ['playerProfile', 'playerProfile.category', 'centre', 'account']
         });
 
         if (!child) {
             throw new AppError('Child player profile not found or unauthorized access', 404, 'Not Found');
         }
 
-        // Fetch upcoming training sessions
-        const upcomingTrainings = await trainingRepository.find({
-            order: { date: 'ASC', startTime: 'ASC' },
-            take: 5
-        });
+        // Fetch upcoming training sessions for child's centre or ALL_CENTRES special sessions
+        const childTrainingQb = trainingRepository
+            .createQueryBuilder('ts')
+            .leftJoinAndSelect('ts.centre', 'centre')
+            .orderBy('ts.date', 'ASC')
+            .addOrderBy('ts.startTime', 'ASC')
+            .take(5);
+
+        if (child.centre) {
+            childTrainingQb.where("ts.scope = 'ALL_CENTRES' OR centre.id = :centreId", { centreId: Number(child.centre.id) });
+        }
+        const rawChildTrainings = await childTrainingQb.getMany();
+        const upcomingTrainings = rawChildTrainings.map((t) => ({
+            ...t,
+            centreId: t.centre ? Number(t.centre.id) : null,
+            centreName: t.centre ? t.centre.name : null
+        }));
 
         // Fetch matches in child's category
         const categoryId = child.playerProfile?.category?.id;
@@ -219,6 +361,14 @@ export class PortalService {
             }
         });
 
+        // Fetch this child's assessment records (ownership already verified above)
+        const rawChildAssessments = await AppDataSource.getRepository(PlayerAssessment).find({
+            where: { player: { id: childId } },
+            relations: ['player', 'player.playerProfile', 'player.playerProfile.category', 'centre', 'term', 'term.session'],
+            order: { assessmentDate: 'DESC', id: 'DESC' }
+        });
+        const assessments = rawChildAssessments.map((a) => this.mapAssessmentForPortal(a));
+
         return {
             child: {
                 id: child.id,
@@ -230,6 +380,11 @@ export class PortalService {
                 dateOfBirth: child.dateOfBirth,
                 status: child.status,
                 passportUrl: child.passportUrl || null,
+                centreId: child.centre ? Number(child.centre.id) : null,
+                centreCode: child.centre ? child.centre.code : null,
+                centreName: child.centre ? child.centre.name : null,
+                discounted: Boolean(child.account?.discounted),
+                percentDiscount: Number(child.account?.percentDiscount || 0),
                 profile: child.playerProfile ? {
                     heightCm: child.playerProfile.heightCm,
                     weightKg: child.playerProfile.weightKg,
@@ -242,7 +397,8 @@ export class PortalService {
             },
             missedTrainingsCount,
             upcomingTrainings,
-            upcomingMatches
+            upcomingMatches,
+            assessments
         };
     }
 }

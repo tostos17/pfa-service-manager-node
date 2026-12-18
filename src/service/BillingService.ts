@@ -6,77 +6,317 @@ import { Payment } from '../model/Payment';
 import { PaymentAllocation } from '../model/PaymentAllocation';
 import { Player } from '../model/Player';
 import { PlayerProfile } from '../model/PlayerProfile';
+import { Centre } from '../model/Centre';
+import { AcademyExpense } from '../model/AcademyExpense';
+import { centreService } from './CentreService';
+import { financialAuditService } from './FinancialAuditService';
 import { randomUUID } from 'crypto';
 import { numberToWords } from '../utils/numberToWords';
 import * as fs from 'fs';
 import { appCache, CACHE_KEYS } from '../config/cache';
 
 export class BillingService {
-    async calculateActiveTermLedgerMatrix() {
-        const cached = appCache.get<any[]>(CACHE_KEYS.LEDGER_SUMMARY);
-        if (cached) {
-            return cached;
-        }
+    async calculateActiveTermLedgerMatrix(centreId?: number) {
+        let fullMatrix = appCache.get<any[]>(CACHE_KEYS.LEDGER_SUMMARY);
 
-        const termRepository = AppDataSource.getRepository(Term);
-        const accountRepository = AppDataSource.getRepository(Account);
-        const invoiceRepository = AppDataSource.getRepository(Invoice);
-        const paymentRepository = AppDataSource.getRepository(Payment);
+        if (!fullMatrix) {
+            const termRepository = AppDataSource.getRepository(Term);
+            const accountRepository = AppDataSource.getRepository(Account);
+            const invoiceRepository = AppDataSource.getRepository(Invoice);
+            const paymentRepository = AppDataSource.getRepository(Payment);
 
-        const currentTerm = await termRepository.findOne({ where: { isCurrentActive: true } });
-        if (!currentTerm) {
-            return [];
-        }
-
-        const accounts = await accountRepository.find({ relations: ['player', 'player.playerProfile', 'player.playerProfile.category'] });
-        const ledgerMatrix = [];
-
-        for (const account of accounts) {
-            const player = account.player;
-            if (!player) continue;
-
-            const profile = player.playerProfile;
-            const categoryLabel = (profile && profile.category) ? profile.category.name : 'General';
-
-            const activeInvoices = await invoiceRepository.find({
-                where: { account: { id: account.id }, term: { id: currentTerm.id } }
-            });
-
-            const termTuition = activeInvoices
-                .filter((inv) => inv.category.toUpperCase() === 'TUITION')
-                .reduce((sum, inv) => sum + parseFloat(inv.totalAmount.toString()), 0);
-
-            const nonFeeCharges = activeInvoices
-                .filter((inv) => inv.category.toUpperCase() !== 'TUITION')
-                .reduce((sum, inv) => sum + parseFloat(inv.totalAmount.toString()), 0);
-
-            const activePayments = await paymentRepository.find({
-                where: { account: { id: account.id }, term: { id: currentTerm.id } }
-            });
-
-            const totalPaid = activePayments.reduce((sum, pay) => sum + parseFloat(pay.amountPaid.toString()), 0);
-
-            const broughtForward = parseFloat(account.broughtForward.toString());
-            const structuralLiability = broughtForward + termTuition + nonFeeCharges;
-            let outstanding = structuralLiability - totalPaid;
-            if (outstanding < 0) {
-                outstanding = 0;
+            const currentTerm = await termRepository.findOne({ where: { isCurrentActive: true } });
+            if (!currentTerm) {
+                return [];
             }
 
-            ledgerMatrix.push({
-                accountId: account.accountId,
-                playerName: `${player.firstName} ${player.lastName}`,
-                category: categoryLabel,
-                broughtForward,
-                termTuition,
-                nonFeeCharges,
-                totalPaid,
-                outstanding
-            });
+            const [accounts, termInvoices, termPayments] = await Promise.all([
+                accountRepository.find({
+                    relations: ['player', 'player.centre', 'player.playerProfile', 'player.playerProfile.category']
+                }),
+                invoiceRepository.find({
+                    where: { term: { id: currentTerm.id } },
+                    relations: ['account']
+                }),
+                paymentRepository.find({
+                    where: { term: { id: currentTerm.id } },
+                    relations: ['account']
+                })
+            ]);
+
+            const invoicesByAccount = new Map<number, Invoice[]>();
+            for (const inv of termInvoices) {
+                const accId = Number(inv.account?.id);
+                if (!invoicesByAccount.has(accId)) invoicesByAccount.set(accId, []);
+                invoicesByAccount.get(accId)!.push(inv);
+            }
+
+            const paymentsByAccount = new Map<number, Payment[]>();
+            for (const pay of termPayments) {
+                const accId = Number(pay.account?.id);
+                if (!paymentsByAccount.has(accId)) paymentsByAccount.set(accId, []);
+                paymentsByAccount.get(accId)!.push(pay);
+            }
+
+            const ledgerMatrix = [];
+
+            for (const account of accounts) {
+                const player = account.player;
+                if (!player) continue;
+
+                const profile = player.playerProfile;
+                const categoryLabel = (profile && profile.category) ? profile.category.name : 'General';
+                const accKey = Number(account.id);
+                const activeInvoices = invoicesByAccount.get(accKey) || [];
+                const activePayments = paymentsByAccount.get(accKey) || [];
+
+                const termTuition = activeInvoices
+                    .filter((inv) => inv.category.toUpperCase() === 'TUITION')
+                    .reduce((sum, inv) => sum + parseFloat(inv.totalAmount.toString()), 0);
+
+                const nonFeeCharges = activeInvoices
+                    .filter((inv) => inv.category.toUpperCase() !== 'TUITION')
+                    .reduce((sum, inv) => sum + parseFloat(inv.totalAmount.toString()), 0);
+
+                const totalPaid = activePayments.reduce((sum, pay) => sum + parseFloat(pay.amountPaid.toString()), 0);
+
+                const broughtForward = parseFloat(account.broughtForward.toString());
+                const structuralLiability = broughtForward + termTuition + nonFeeCharges;
+                let outstanding = structuralLiability - totalPaid;
+                if (outstanding < 0) {
+                    outstanding = 0;
+                }
+
+                ledgerMatrix.push({
+                    accountId: account.accountId,
+                    playerName: `${player.firstName} ${player.lastName}`,
+                    category: categoryLabel,
+                    centreId: player.centre ? Number(player.centre.id) : null,
+                    centreCode: player.centre ? player.centre.code : null,
+                    centreName: player.centre ? player.centre.name : null,
+                    discounted: Boolean(account.discounted),
+                    percentDiscount: Number(account.percentDiscount || 0),
+                    broughtForward,
+                    termTuition,
+                    nonFeeCharges,
+                    totalPaid,
+                    outstanding
+                });
+            }
+
+            fullMatrix = ledgerMatrix;
+            appCache.set(CACHE_KEYS.LEDGER_SUMMARY, fullMatrix);
         }
 
-        appCache.set(CACHE_KEYS.LEDGER_SUMMARY, ledgerMatrix);
-        return ledgerMatrix;
+        if (centreId !== undefined && !isNaN(centreId)) {
+            return fullMatrix.filter((entry) => Number(entry.centreId) === Number(centreId));
+        }
+
+        return fullMatrix;
+    }
+
+    async getFinancialOverview(termId?: number) {
+        const termRepository = AppDataSource.getRepository(Term);
+        const centreRepository = AppDataSource.getRepository(Centre);
+        const playerRepository = AppDataSource.getRepository(Player);
+        const invoiceRepository = AppDataSource.getRepository(Invoice);
+        const paymentRepository = AppDataSource.getRepository(Payment);
+        const expenseRepository = AppDataSource.getRepository(AcademyExpense);
+
+        let targetTerm: Term | null = null;
+        if (termId !== undefined && !isNaN(termId)) {
+            targetTerm = await termRepository.findOne({ where: { id: termId }, relations: ['session'] });
+        } else {
+            targetTerm = await termRepository.findOne({ where: { isCurrentActive: true }, relations: ['session'] });
+            if (!targetTerm) {
+                targetTerm = await termRepository.findOne({ where: {}, order: { id: 'DESC' }, relations: ['session'] });
+            }
+        }
+
+        const centres = await centreRepository.find({ where: { isActive: true }, order: { id: 'ASC' } });
+
+        if (!targetTerm) {
+            return {
+                scope: null,
+                consolidated: {
+                    activePlayers: 0,
+                    tuitionInvoiced: 0,
+                    otherInvoiced: 0,
+                    totalInvoiced: 0,
+                    totalCollected: 0,
+                    totalOutstanding: 0,
+                    collectionRatePct: 0,
+                    totalDirectExpenses: 0,
+                    totalAcademyWideExpenses: 0,
+                    totalApprovedExpenses: 0,
+                    totalPendingExpenses: 0,
+                    netCashFlow: 0,
+                    netOperatingMargin: 0,
+                    expenseBreakdownByCategory: {},
+                    revenueBreakdownByCategory: {}
+                },
+                byCentre: centres.map((c) => ({
+                    centreId: Number(c.id),
+                    centreCode: c.code,
+                    centreName: c.name,
+                    defaultTuitionFee: parseFloat(c.defaultTuitionFee.toString()),
+                    activePlayers: 0,
+                    tuitionInvoiced: 0,
+                    otherInvoiced: 0,
+                    totalInvoiced: 0,
+                    totalCollected: 0,
+                    totalOutstanding: 0,
+                    collectionRatePct: 0,
+                    approvedExpenses: 0,
+                    pendingExpenses: 0,
+                    netCashFlow: 0,
+                    netOperatingMargin: 0,
+                    expenseBreakdownByCategory: {},
+                    revenueBreakdownByCategory: {}
+                })),
+                academyWideExpenses: {
+                    approvedExpenses: 0,
+                    pendingExpenses: 0,
+                    breakdownByCategory: {}
+                }
+            };
+        }
+
+        const [players, invoices, payments, expenses] = await Promise.all([
+            playerRepository.find({ relations: ['centre'] }),
+            invoiceRepository.find({ where: { term: { id: targetTerm.id } }, relations: ['centre'] }),
+            paymentRepository.find({ where: { term: { id: targetTerm.id } }, relations: ['centre'] }),
+            expenseRepository.find({ where: { term: { id: targetTerm.id } }, relations: ['centre'] })
+        ]);
+
+        const byCentre = centres.map((centre) => {
+            const cId = Number(centre.id);
+            const centrePlayers = players.filter((p) => p.status === 'ACTIVE' && Number(p.centre?.id) === cId);
+            const centreInvoices = invoices.filter((inv) => Number(inv.centre?.id) === cId);
+            const centrePayments = payments.filter((pay) => Number(pay.centre?.id) === cId);
+            const centreExpenses = expenses.filter((exp) => exp.centre && Number(exp.centre.id) === cId);
+
+            const tuitionInvoiced = centreInvoices
+                .filter((i) => i.category.toUpperCase() === 'TUITION')
+                .reduce((s, i) => s + parseFloat(i.totalAmount.toString()), 0);
+
+            const otherInvoiced = centreInvoices
+                .filter((i) => i.category.toUpperCase() !== 'TUITION')
+                .reduce((s, i) => s + parseFloat(i.totalAmount.toString()), 0);
+
+            const totalInvoiced = tuitionInvoiced + otherInvoiced;
+            const totalCollected = centrePayments.reduce((s, p) => s + parseFloat(p.amountPaid.toString()), 0);
+            const totalOutstanding = centreInvoices.reduce((s, i) => s + parseFloat(i.amountDue.toString()), 0);
+            const collectionRatePct = totalInvoiced > 0 ? Math.round((totalCollected / totalInvoiced) * 1000) / 10 : 0;
+
+            const approvedExpenses = centreExpenses
+                .filter((e) => e.status === 'APPROVED')
+                .reduce((s, e) => s + parseFloat(e.amount.toString()), 0);
+            const pendingExpenses = centreExpenses
+                .filter((e) => e.status === 'PENDING')
+                .reduce((s, e) => s + parseFloat(e.amount.toString()), 0);
+
+            const expenseBreakdownByCategory: Record<string, number> = {};
+            for (const e of centreExpenses) {
+                if (e.status === 'APPROVED') {
+                    expenseBreakdownByCategory[e.category] = (expenseBreakdownByCategory[e.category] || 0) + parseFloat(e.amount.toString());
+                }
+            }
+
+            const revenueBreakdownByCategory: Record<string, number> = {};
+            for (const i of centreInvoices) {
+                const cat = i.category.toUpperCase();
+                revenueBreakdownByCategory[cat] = (revenueBreakdownByCategory[cat] || 0) + parseFloat(i.totalAmount.toString());
+            }
+
+            return {
+                centreId: cId,
+                centreCode: centre.code,
+                centreName: centre.name,
+                defaultTuitionFee: parseFloat(centre.defaultTuitionFee.toString()),
+                activePlayers: centrePlayers.length,
+                tuitionInvoiced,
+                otherInvoiced,
+                totalInvoiced,
+                totalCollected,
+                totalOutstanding,
+                collectionRatePct,
+                approvedExpenses,
+                pendingExpenses,
+                netCashFlow: totalCollected - approvedExpenses,
+                netOperatingMargin: totalInvoiced - approvedExpenses,
+                expenseBreakdownByCategory,
+                revenueBreakdownByCategory
+            };
+        });
+
+        const sharedExpensesList = expenses.filter((e) => !e.centre);
+        const sharedApproved = sharedExpensesList
+            .filter((e) => e.status === 'APPROVED')
+            .reduce((s, e) => s + parseFloat(e.amount.toString()), 0);
+        const sharedPending = sharedExpensesList
+            .filter((e) => e.status === 'PENDING')
+            .reduce((s, e) => s + parseFloat(e.amount.toString()), 0);
+        const sharedBreakdown: Record<string, number> = {};
+        for (const e of sharedExpensesList) {
+            if (e.status === 'APPROVED') {
+                sharedBreakdown[e.category] = (sharedBreakdown[e.category] || 0) + parseFloat(e.amount.toString());
+            }
+        }
+
+        const consolidatedExpenseBreakdown: Record<string, number> = { ...sharedBreakdown };
+        const consolidatedRevenueBreakdown: Record<string, number> = {};
+        for (const c of byCentre) {
+            for (const [k, v] of Object.entries(c.expenseBreakdownByCategory)) {
+                consolidatedExpenseBreakdown[k] = (consolidatedExpenseBreakdown[k] || 0) + v;
+            }
+            for (const [k, v] of Object.entries(c.revenueBreakdownByCategory)) {
+                consolidatedRevenueBreakdown[k] = (consolidatedRevenueBreakdown[k] || 0) + v;
+            }
+        }
+
+        const totalActivePlayers = byCentre.reduce((s, c) => s + c.activePlayers, 0);
+        const totalTuitionInvoiced = byCentre.reduce((s, c) => s + c.tuitionInvoiced, 0);
+        const totalOtherInvoiced = byCentre.reduce((s, c) => s + c.otherInvoiced, 0);
+        const totalInvoiced = totalTuitionInvoiced + totalOtherInvoiced;
+        const totalCollected = byCentre.reduce((s, c) => s + c.totalCollected, 0);
+        const totalOutstanding = byCentre.reduce((s, c) => s + c.totalOutstanding, 0);
+        const totalDirectExpenses = byCentre.reduce((s, c) => s + c.approvedExpenses, 0);
+        const totalApprovedExpenses = totalDirectExpenses + sharedApproved;
+        const totalPendingExpenses = byCentre.reduce((s, c) => s + c.pendingExpenses, 0) + sharedPending;
+
+        return {
+            scope: {
+                termId: Number(targetTerm.id),
+                termName: targetTerm.name,
+                sessionId: targetTerm.session ? Number(targetTerm.session.id) : null,
+                sessionName: targetTerm.session ? targetTerm.session.name : 'UNASSIGNED',
+                isCurrentActive: targetTerm.isCurrentActive
+            },
+            consolidated: {
+                activePlayers: totalActivePlayers,
+                tuitionInvoiced: totalTuitionInvoiced,
+                otherInvoiced: totalOtherInvoiced,
+                totalInvoiced,
+                totalCollected,
+                totalOutstanding,
+                collectionRatePct: totalInvoiced > 0 ? Math.round((totalCollected / totalInvoiced) * 1000) / 10 : 0,
+                totalDirectExpenses,
+                totalAcademyWideExpenses: sharedApproved,
+                totalApprovedExpenses,
+                totalPendingExpenses,
+                netCashFlow: totalCollected - totalApprovedExpenses,
+                netOperatingMargin: totalInvoiced - totalApprovedExpenses,
+                expenseBreakdownByCategory: consolidatedExpenseBreakdown,
+                revenueBreakdownByCategory: consolidatedRevenueBreakdown
+            },
+            byCentre,
+            academyWideExpenses: {
+                approvedExpenses: sharedApproved,
+                pendingExpenses: sharedPending,
+                breakdownByCategory: sharedBreakdown
+            }
+        };
     }
 
     async getUnsettledInvoicesByAccount(accountId: string) {
@@ -116,20 +356,25 @@ export class BillingService {
         }
 
         if (!request.accountId) {
-            const activeAccounts = await accountRepository.find();
+            const targetCentreId = request.centreId ? Number(request.centreId) : undefined;
+            const activeAccounts = await accountRepository.find({ relations: ['player', 'player.centre'] });
+            let count = 0;
             for (const account of activeAccounts) {
-                if (account.status) {
-                    await this.createInvoiceRecord(account, activeTerm, request);
+                if (!account.status || !account.player) continue;
+                if (targetCentreId && !isNaN(targetCentreId) && Number(account.player.centre?.id) !== targetCentreId) {
+                    continue;
                 }
+                await this.createInvoiceRecord(account, activeTerm, request);
+                count++;
             }
             return {
-                description: 'Batch Global Tuition/Fee Invoice generation execution finished successfully.'
+                description: `Batch invoice generation completed for ${count} active account(s).`
             };
         }
 
         const account = await accountRepository.findOne({
             where: { accountId: request.accountId },
-            relations: ['player']
+            relations: ['player', 'player.centre']
         });
 
         if (!account) {
@@ -140,12 +385,13 @@ export class BillingService {
         return this.mapToResponse(savedInvoice, account);
     }
 
-    async getAllInvoices(status: string | undefined, session: string | undefined, term: string | undefined) {
+    async getAllInvoices(status: string | undefined, session: string | undefined, term: string | undefined, centreId?: number) {
         const invoiceRepository = AppDataSource.getRepository(Invoice);
         const queryBuilder = invoiceRepository
             .createQueryBuilder('invoice')
             .leftJoinAndSelect('invoice.account', 'account')
             .leftJoinAndSelect('account.player', 'player')
+            .leftJoinAndSelect('invoice.centre', 'centre')
             .leftJoinAndSelect('invoice.term', 'term')
             .leftJoinAndSelect('term.session', 'session');
 
@@ -157,6 +403,9 @@ export class BillingService {
         }
         if (term && term.trim() !== '') {
             queryBuilder.andWhere('UPPER(term.name) = :term', { term: term.trim().toUpperCase() });
+        }
+        if (centreId !== undefined && !isNaN(centreId)) {
+            queryBuilder.andWhere('centre.id = :centreId', { centreId });
         }
 
         queryBuilder.orderBy('invoice.amountDue', 'DESC');
@@ -198,13 +447,13 @@ export class BillingService {
 
             let account = await accountRepository.findOne({
                 where: { accountId: request.accountId },
-                relations: ['player']
+                relations: ['player', 'player.centre']
             });
 
             if (!account) {
                 account = await accountRepository.findOne({
                     where: { player: { playerId: request.accountId } },
-                    relations: ['player']
+                    relations: ['player', 'player.centre']
                 });
             }
 
@@ -213,7 +462,7 @@ export class BillingService {
                 if (!isNaN(dbId)) {
                     account = await accountRepository.findOne({
                         where: { id: dbId },
-                        relations: ['player']
+                        relations: ['player', 'player.centre']
                     });
                 }
             }
@@ -234,7 +483,7 @@ export class BillingService {
 
             const selectedInvoices = [];
             for (const invId of invoiceIds) {
-                const inv = await invoiceRepository.findOne({ where: { id: invId } });
+                const inv = await invoiceRepository.findOne({ where: { id: invId }, relations: ['centre'] });
                 if (!inv) {
                     throw new Error('One or more targeted selected invoice objects could not be resolved.');
                 }
@@ -256,10 +505,12 @@ export class BillingService {
             }
 
             const generatedRef = `PAY-TXN-${randomUUID().substring(0, 8).toUpperCase()}`;
+            const paymentCentre = selectedInvoices[0]?.centre || account.player?.centre || (await centreService.getDefaultCentre());
 
             const payment = paymentRepository.create({
                 account,
                 term: activeTerm,
+                centre: paymentCentre,
                 amountPaid: remittance,
                 referenceNumber: generatedRef,
                 paymentDate: new Date()
@@ -302,12 +553,30 @@ export class BillingService {
 
     private async createInvoiceRecord(account: Account, term: Term, request: any): Promise<Invoice> {
         const invoiceRepository = AppDataSource.getRepository(Invoice);
+        const invoiceCentre = account.player?.centre || (await centreService.getDefaultCentre());
+        const category = request.itemType.toUpperCase();
+        const grossAmount = Math.round(parseFloat(request.amount) * 100) / 100;
+
+        let discountPercent = 0;
+        let discountAmount = 0;
+        let netAmount = grossAmount;
+
+        if (category === 'TUITION' && account.discounted && Number(account.percentDiscount) > 0) {
+            discountPercent = Number(account.percentDiscount);
+            netAmount = financialAuditService.calculateInvoiceAmount(account, grossAmount);
+            discountAmount = Math.round((grossAmount - netAmount) * 100) / 100;
+        }
+
         const invoice = invoiceRepository.create({
             account,
             term,
-            totalAmount: parseFloat(request.amount),
-            amountDue: parseFloat(request.amount),
-            category: request.itemType.toUpperCase(),
+            centre: invoiceCentre,
+            grossAmount,
+            discountPercent,
+            discountAmount,
+            totalAmount: netAmount,
+            amountDue: netAmount,
+            category,
             description: request.description,
             status: 'UNSETTLED',
             createdAt: new Date()
@@ -318,13 +587,24 @@ export class BillingService {
     }
 
     private mapToResponse(savedInvoice: Invoice, account: Account) {
-        const termName = savedInvoice.term ? `${savedInvoice.term.session.name} - ${savedInvoice.term.name} TERM` : 'N/A';
+        const termName = savedInvoice.term ? `${savedInvoice.term.session.name} - ${savedInvoice.term.name}` : 'N/A';
+        const centre = savedInvoice.centre || account.player?.centre;
+        const totalAmount = parseFloat(savedInvoice.totalAmount.toString());
+        const grossAmount = savedInvoice.grossAmount !== null && savedInvoice.grossAmount !== undefined
+            ? parseFloat(savedInvoice.grossAmount.toString())
+            : totalAmount;
         return {
             invoiceId: Number(savedInvoice.id),
             playerId: account.player ? account.player.playerId : null,
             playerName: account.player ? `${account.player.firstName} ${account.player.lastName}` : 'Unknown',
+            centreId: centre ? Number(centre.id) : null,
+            centreCode: centre ? centre.code : null,
+            centreName: centre ? centre.name : null,
             termDisplayName: termName,
-            totalAmount: parseFloat(savedInvoice.totalAmount.toString()),
+            grossAmount,
+            discountPercent: Number(savedInvoice.discountPercent || 0),
+            discountAmount: parseFloat((savedInvoice.discountAmount || 0).toString()),
+            totalAmount,
             amountDue: parseFloat(savedInvoice.amountDue.toString()),
             category: savedInvoice.category,
             description: savedInvoice.description,
@@ -338,8 +618,10 @@ export class BillingService {
         const payment = await paymentRepository.findOne({
             where: { id: paymentId },
             relations: [
+                'centre',
                 'account',
                 'account.player',
+                'account.player.centre',
                 'account.player.parent',
                 'term',
                 'term.session',
@@ -354,6 +636,7 @@ export class BillingService {
 
         const player = payment.account.player;
         const parent = player ? player.parent : null;
+        const centre = payment.centre || player?.centre || null;
         const term = payment.term;
         const session = term ? term.session : null;
 
@@ -727,9 +1010,10 @@ export class BillingService {
             </div>
             <div class="academy-details">
                 <h1 class="academy-name">PIONEERS FOOTBALL ACADEMY</h1>
-                <p class="academy-motto">Dedication and Loyalty</p>
+                <p class="academy-motto">Dedication and Loyalty${centre ? ` — ${centre.name}` : ''}</p>
+                ${centre?.address ? `<p class="academy-contact">${centre.address}</p>` : ''}
                 <p class="academy-contact">Email: info@pioneersfootballacademy.com</p>
-                <p class="academy-contact">Phone: +234 (0) 803 762 9350</p>
+                <p class="academy-contact">Phone: ${centre?.phone || '+234 (0) 803 762 9350'}</p>
             </div>
         </div>
 
@@ -754,9 +1038,13 @@ export class BillingService {
                 <div class="meta-label">Parent / Sponsor</div>
                 <div class="meta-value">${parent ? `${parent.firstName} ${parent.lastName}` : 'N/A'}</div>
             </div>
-            <div class="meta-item" style="grid-column: span 2;">
-                <div class="meta-label">Academic Term</div>
-                <div class="meta-value">${session ? session.name : 'N/A'} - ${term ? term.name : 'N/A'} TERM</div>
+            <div class="meta-item">
+                <div class="meta-label">Session Phase</div>
+                <div class="meta-value">${session ? session.name : 'N/A'} - ${term ? term.name : 'N/A'}</div>
+            </div>
+            <div class="meta-item">
+                <div class="meta-label">Training Centre</div>
+                <div class="meta-value">${centre ? centre.name : 'Owutu Centre'}</div>
             </div>
         </div>
 
@@ -806,13 +1094,23 @@ export class BillingService {
     private mapToInvoiceResponse(invoice: Invoice) {
         const account = invoice.account;
         const player = account ? account.player : null;
-        const termName = invoice.term ? `${invoice.term.session.name} - ${invoice.term.name} TERM` : 'N/A';
+        const termName = invoice.term ? `${invoice.term.session.name} - ${invoice.term.name}` : 'N/A';
+        const totalAmount = parseFloat(invoice.totalAmount.toString());
+        const grossAmount = invoice.grossAmount !== null && invoice.grossAmount !== undefined
+            ? parseFloat(invoice.grossAmount.toString())
+            : totalAmount;
         return {
             invoiceId: Number(invoice.id),
             playerId: player ? player.playerId : null,
             playerName: player ? `${player.firstName} ${player.lastName}` : 'Unknown',
+            centreId: invoice.centre ? Number(invoice.centre.id) : null,
+            centreCode: invoice.centre ? invoice.centre.code : null,
+            centreName: invoice.centre ? invoice.centre.name : null,
             termDisplayName: termName,
-            totalAmount: parseFloat(invoice.totalAmount.toString()),
+            grossAmount,
+            discountPercent: Number(invoice.discountPercent || 0),
+            discountAmount: parseFloat((invoice.discountAmount || 0).toString()),
+            totalAmount,
             amountDue: parseFloat(invoice.amountDue.toString()),
             category: invoice.category,
             description: invoice.description,

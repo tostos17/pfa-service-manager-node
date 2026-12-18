@@ -1,6 +1,8 @@
 import { Router } from 'express';
 import { playerProfileService } from '../service/PlayerProfileService';
-import { authenticateJwt, requireRoles } from '../middleware/auth';
+import { authenticateJwt, requireRoles, AuthenticatedRequest, isCrossCentreRole } from '../middleware/auth';
+import { AppDataSource } from '../config/database';
+import { Coach } from '../model/Coach';
 
 const router = Router();
 
@@ -14,13 +16,29 @@ router.put('/create/:playerId', authenticateJwt, async (req, res, next) => {
     }
 });
 
-router.get('/all', authenticateJwt, requireRoles(['ADMIN', 'COACH', 'DIRECTOR']), async (req, res, next) => {
+router.get('/all', authenticateJwt, requireRoles(['ADMIN', 'COACH', 'DIRECTOR']), async (req: AuthenticatedRequest, res, next) => {
     try {
         const search = req.query.search as string | undefined;
         const pageNumber = parseInt(req.query.pageNumber as string || '0');
         const pageSize = parseInt(req.query.pageSize as string || '10');
+        let centreId = req.query.centreId ? parseInt(req.query.centreId as string) : undefined;
 
-        const result = await playerProfileService.getAllPlayerProfiles(search, pageNumber, pageSize);
+        // Enforce server-side centre scoping for non-Admin/Director users (e.g., Coaches)
+        if (!isCrossCentreRole(req.user?.roles)) {
+            if (req.user?.centreId) {
+                centreId = Number(req.user.centreId);
+            } else if (req.user?.id) {
+                const coach = await AppDataSource.getRepository(Coach).findOne({
+                    where: { id: req.user.id },
+                    relations: ['centre']
+                });
+                if (coach?.centre) {
+                    centreId = Number(coach.centre.id);
+                }
+            }
+        }
+
+        const result = await playerProfileService.getAllPlayerProfiles(search, pageNumber, pageSize, centreId);
         return res.json({ success: true, body: result });
     } catch (err) {
         next(err);

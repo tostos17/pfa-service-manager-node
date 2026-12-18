@@ -18,7 +18,7 @@ export class PlayerProfileService {
 
         let profile = await profileRepository.findOne({
             where: { player: { playerId } },
-            relations: ['player', 'category']
+            relations: ['player', 'player.centre', 'player.parent', 'category']
         });
 
         if (!profile) {
@@ -42,7 +42,7 @@ export class PlayerProfileService {
         const profileRepository = AppDataSource.getRepository(PlayerProfile);
         const profile = await profileRepository.findOne({
             where: { player: { playerId } },
-            relations: ['player', 'player.parent', 'category']
+            relations: ['player', 'player.parent', 'player.centre', 'category']
         });
 
         if (!profile) {
@@ -141,19 +141,29 @@ export class PlayerProfileService {
         return 'Player category updated Successfully';
     }
 
-    async getAllPlayerProfiles(search: string | undefined, pageNumber: number = 0, pageSize: number = 10) {
+    async getAllPlayerProfiles(search: string | undefined, pageNumber: number = 0, pageSize: number = 10, centreId?: number) {
         const profileRepository = AppDataSource.getRepository(PlayerProfile);
         const queryBuilder = profileRepository
             .createQueryBuilder('profile')
             .leftJoinAndSelect('profile.player', 'player')
             .leftJoinAndSelect('player.parent', 'parent')
+            .leftJoinAndSelect('player.centre', 'centre')
             .leftJoinAndSelect('profile.category', 'category');
 
+        if (centreId !== undefined && !isNaN(centreId)) {
+            queryBuilder.andWhere('centre.id = :centreId', { centreId });
+        }
+
         if (search && search.trim() !== '') {
-            queryBuilder.where('LOWER(category.name) LIKE :search', { search: `%${search.toLowerCase()}%` });
+            const q = `%${search.trim().toLowerCase()}%`;
+            queryBuilder.andWhere(
+                '(LOWER(player.firstName) LIKE :search OR LOWER(player.lastName) LIKE :search OR LOWER(CONCAT(player.firstName, \' \', player.lastName)) LIKE :search OR LOWER(COALESCE(category.name, \'\')) LIKE :search OR LOWER(COALESCE(parent.phone, \'\')) LIKE :search OR LOWER(COALESCE(centre.name, \'\')) LIKE :search)',
+                { search: q }
+            );
         }
 
         queryBuilder
+            .orderBy('player.id', 'DESC')
             .skip(pageNumber * pageSize)
             .take(pageSize);
 
@@ -241,6 +251,9 @@ export class PlayerProfileService {
             age: AgeCalculator.getAgeInYearsAndDays(player.dateOfBirth),
             parentPhone: player.parent ? player.parent.phone : 'N/A',
             category: profile.category ? profile.category.name : 'GENERAL',
+            centreId: player.centre ? Number(player.centre.id) : null,
+            centreCode: player.centre ? player.centre.code : null,
+            centreName: player.centre ? player.centre.name : null,
             id: Number(player.id),
             status: player.status || 'ACTIVE'
         };

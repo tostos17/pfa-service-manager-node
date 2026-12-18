@@ -1,11 +1,14 @@
 import { AppDataSource } from '../config/database';
 import { Term } from '../model/Term';
 import { Account } from '../model/Account';
+import { Centre } from '../model/Centre';
 import { Invoice } from '../model/Invoice';
 import { Payment } from '../model/Payment';
 import { InvoicePayment } from '../model/InvoicePayment';
 import { PaymentAllocation } from '../model/PaymentAllocation';
 import { PlayerProfile } from '../model/PlayerProfile';
+import { centreService } from './CentreService';
+import { appCache, CACHE_KEYS } from '../config/cache';
 
 export class FinancialAuditService {
     private baseTuitionFee = 35000.00;
@@ -101,22 +104,77 @@ export class FinancialAuditService {
         await termRepository.save(closingTerm);
     }
 
-    async generateTuitionInvoicesForTerm(term: Term) {
-        console.log(`Starting tuition invoice generation for Term: ${term.name} - Base Fee: ${this.baseTuitionFee}`);
-
-        if (this.baseTuitionFee <= 0) {
-            console.log('Base tuition fee is set to zero or missing in configuration. Skipping generation.');
-            return;
+    async generateTuitionInvoiceForPlayer(account: Account, centre: Centre, term?: Term): Promise<Invoice | null> {
+        if (!account.status) {
+            return null;
         }
+
+        const activeTerm = term || (await AppDataSource.getRepository(Term).findOne({ where: { isCurrentActive: true } }));
+        if (!activeTerm) {
+            return null;
+        }
+
+        const centreTuitionFee = parseFloat(centre.defaultTuitionFee.toString());
+        if (isNaN(centreTuitionFee) || centreTuitionFee <= 0) {
+            return null;
+        }
+
+        const invoiceRepository = AppDataSource.getRepository(Invoice);
+        const existing = await invoiceRepository
+            .createQueryBuilder('inv')
+            .where('inv.account_player_id = :accountId', { accountId: Number(account.id) })
+            .andWhere('inv.term_id = :termId', { termId: Number(activeTerm.id) })
+            .andWhere("UPPER(inv.category) = 'TUITION'")
+            .getOne();
+
+        if (existing) {
+            return existing;
+        }
+
+        const totalInvoiceAmount = this.calculateInvoiceAmount(account, centreTuitionFee);
+        const discountPercent = account.discounted && Number(account.percentDiscount) > 0 ? Number(account.percentDiscount) : 0;
+        const discountAmount = Math.round((centreTuitionFee - totalInvoiceAmount) * 100) / 100;
+
+        const tuitionInvoice = invoiceRepository.create({
+            account,
+            term: activeTerm,
+            centre,
+            grossAmount: centreTuitionFee,
+            discountPercent,
+            discountAmount,
+            totalAmount: totalInvoiceAmount,
+            amountDue: totalInvoiceAmount,
+            category: 'TUITION',
+            description: `Tuition fees allocation for ${activeTerm.name} (${centre.name})`,
+            status: 'UNSETTLED',
+            createdAt: new Date()
+        });
+
+        const saved = await invoiceRepository.save(tuitionInvoice);
+        appCache.del(CACHE_KEYS.LEDGER_SUMMARY);
+        return saved;
+    }
+
+    async generateTuitionInvoicesForTerm(term: Term) {
+        console.log(`Starting tuition invoice generation for Term: ${term.name}`);
 
         const activeProfiles = await AppDataSource.getRepository(PlayerProfile).find({
             where: { active: true },
-            relations: ['player', 'player.account']
+            relations: ['player', 'player.account', 'player.centre']
         });
 
         console.log(`Active profiles found: ${activeProfiles.length}`);
         const batchInvoices: Invoice[] = [];
         const invoiceRepository = AppDataSource.getRepository(Invoice);
+
+        // Avoid duplicating TUITION invoices for accounts already billed in this term
+        const existingTermTuition = await invoiceRepository
+            .createQueryBuilder('inv')
+            .select('inv.account_player_id', 'accountId')
+            .where('inv.term_id = :termId', { termId: Number(term.id) })
+            .andWhere("UPPER(inv.category) = 'TUITION'")
+            .getRawMany();
+        const alreadyBilledIds = new Set(existingTermTuition.map((row: any) => Number(row.accountId)));
 
         for (const profile of activeProfiles) {
             const player = profile.player;
@@ -133,15 +191,32 @@ export class FinancialAuditService {
                 continue;
             }
 
-            const totalInvoiceAmount = this.calculateInvoiceAmount(account);
+            if (alreadyBilledIds.has(Number(account.id))) {
+                continue;
+            }
+
+            const centre = player.centre || (await centreService.getDefaultCentre());
+            const centreTuitionFee = parseFloat(centre.defaultTuitionFee.toString());
+            if (isNaN(centreTuitionFee) || centreTuitionFee <= 0) {
+                console.log(`Skipping invoice generation for Centre '${centre.name}' because default tuition fee is <= 0.`);
+                continue;
+            }
+
+            const totalInvoiceAmount = this.calculateInvoiceAmount(account, centreTuitionFee);
+            const discountPercent = account.discounted && account.percentDiscount > 0 ? Number(account.percentDiscount) : 0;
+            const discountAmount = Math.round((centreTuitionFee - totalInvoiceAmount) * 100) / 100;
 
             const tuitionInvoice = invoiceRepository.create({
                 account,
                 term,
+                centre,
+                grossAmount: centreTuitionFee,
+                discountPercent,
+                discountAmount,
                 totalAmount: totalInvoiceAmount,
                 amountDue: totalInvoiceAmount,
                 category: 'TUITION',
-                description: `Tuition fees allocation for ${term.name} Term`,
+                description: `Tuition fees allocation for ${term.name} (${centre.name})`,
                 status: 'UNSETTLED',
                 createdAt: new Date()
             });
@@ -151,18 +226,20 @@ export class FinancialAuditService {
 
         if (batchInvoices.length > 0) {
             await invoiceRepository.save(batchInvoices);
+            appCache.del(CACHE_KEYS.LEDGER_SUMMARY);
             console.log(`Successfully generated and posted ${batchInvoices.length} tuition invoices for the term.`);
         }
     }
 
-    private calculateInvoiceAmount(account: Account): number {
+    calculateInvoiceAmount(account: Account, baseFee?: number): number {
+        const fee = baseFee !== undefined ? baseFee : this.baseTuitionFee;
         if (!account.discounted || account.percentDiscount <= 0) {
-            return this.baseTuitionFee;
+            return Math.round(fee * 100) / 100;
         }
 
         const percentFactor = account.percentDiscount / 100;
-        const deductible = this.baseTuitionFee * percentFactor;
-        const netAmount = this.baseTuitionFee - deductible;
+        const deductible = fee * percentFactor;
+        const netAmount = fee - deductible;
 
         return Math.round(netAmount * 100) / 100;
     }
