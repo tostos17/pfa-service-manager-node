@@ -31,6 +31,7 @@ import { MatchStateEvent } from '../model/MatchStateEvent';
 import { FreekickEvent } from '../model/FreekickEvent';
 import { CardEvent } from '../model/CardEvent';
 import { CornerEvent } from '../model/CornerEvent';
+import { MatchActionEvent } from '../model/MatchActionEvent';
 import { Goal } from '../model/Goal';
 import { Substitution } from '../model/Substitution';
 import { MatchPhoto } from '../model/MatchPhoto';
@@ -47,7 +48,7 @@ const entities = [
     Role, User, Parent, Coach, Director, Admin, Player, PlayerProfile, Category, Account,
     Session, Term, Invoice, Payment, PaymentAllocation, InvoicePayment,
     AttendanceEvent, PlayerAttendanceLine, AcademyExpense, InformationHub,
-    Match, MatchEvent, MatchStateEvent, FreekickEvent, CardEvent, CornerEvent,
+    Match, MatchEvent, MatchStateEvent, FreekickEvent, CardEvent, CornerEvent, MatchActionEvent,
     Goal, Substitution, MatchPhoto, MatchVideo, TrainingSession, TrainingAttendance,
     ParentOnboardingToken, Centre, PlayerAssessment
 ];

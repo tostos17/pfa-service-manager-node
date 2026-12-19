@@ -7,10 +7,97 @@ import { MatchStateEvent } from '../model/MatchStateEvent';
 import { CardEvent } from '../model/CardEvent';
 import { CornerEvent } from '../model/CornerEvent';
 import { FreekickEvent } from '../model/FreekickEvent';
+import { ALLOWED_MATCH_ACTION_TYPES, MatchActionEvent, MatchActionType } from '../model/MatchActionEvent';
 import { Goal } from '../model/Goal';
 import { Substitution } from '../model/Substitution';
 import { MatchPhoto } from '../model/MatchPhoto';
 import { MatchVideo } from '../model/MatchVideo';
+
+export interface ActiveLineupPlayerDto {
+    id: number;
+    playerId: string;
+    firstName: string;
+    lastName: string;
+    position: string | null;
+    jerseyNumber: number | null;
+    photoUrl: string | null;
+    isSubstitute: boolean;
+}
+
+const mapPlayerToLineupDto = (player: Player, isSubstitute = false): ActiveLineupPlayerDto => {
+    const profile = player.playerProfile;
+    return {
+        id: Number(player.id),
+        playerId: player.playerId,
+        firstName: player.firstName,
+        lastName: player.lastName,
+        position: profile ? profile.position : null,
+        jerseyNumber: profile ? profile.preferredJerseyNumber : null,
+        photoUrl: player.passportUrl || null,
+        isSubstitute
+    };
+};
+
+export const computeActivePitchSquad = (
+    startingLineup: Player[] = [],
+    substitutions: Substitution[] = []
+): {
+    onPitchPlayers: ActiveLineupPlayerDto[];
+    substitutedOutPlayerIds: number[];
+    startingLineupIds: number[];
+} => {
+    const onPitchMap = new Map<number, ActiveLineupPlayerDto>();
+    const substitutedOutIds = new Set<number>();
+    const startingLineupIds: number[] = [];
+
+    for (const player of startingLineup) {
+        const pid = Number(player.id);
+        startingLineupIds.push(pid);
+        onPitchMap.set(pid, mapPlayerToLineupDto(player, false));
+    }
+
+    if (startingLineupIds.length === 0) {
+        return {
+            onPitchPlayers: [],
+            substitutedOutPlayerIds: [],
+            startingLineupIds: []
+        };
+    }
+
+    const orderedSubs = [...substitutions].sort((a, b) => Number(a.id || 0) - Number(b.id || 0));
+    for (const sub of orderedSubs) {
+        if (sub.playerOut) {
+            const outId = Number(sub.playerOut.id);
+            onPitchMap.delete(outId);
+            substitutedOutIds.add(outId);
+        }
+        if (sub.playerIn) {
+            const inId = Number(sub.playerIn.id);
+            onPitchMap.set(inId, mapPlayerToLineupDto(sub.playerIn, true));
+            substitutedOutIds.delete(inId);
+        }
+    }
+
+    return {
+        onPitchPlayers: Array.from(onPitchMap.values()),
+        substitutedOutPlayerIds: Array.from(substitutedOutIds),
+        startingLineupIds
+    };
+};
+
+export const formatActionEventDescription = (actionType: string, team: string, playerName?: string | null): string => {
+    const teamName = team && team.toUpperCase() === 'HOME' ? 'PFA Academy' : 'Opponent';
+    const labelMap: Record<string, string> = {
+        [MatchActionType.MISSED_PENALTY]: 'Missed Penalty',
+        [MatchActionType.MISSED_CHANCE]: 'Missed Chance',
+        [MatchActionType.SHOT_ON_TARGET]: 'Shot on Target'
+    };
+    const label = labelMap[actionType.toUpperCase()] || actionType;
+    if (playerName && playerName.trim()) {
+        return `${label} by ${playerName.trim()} (${teamName})`;
+    }
+    return `${label} for ${teamName}`;
+};
 
 export class MatchService {
     async createMatch(matchData: any, categoryId?: number) {
@@ -393,16 +480,24 @@ export class MatchService {
 
         const cornerEvents = await AppDataSource.getRepository(CornerEvent).find({
             where: { matchEvent: { match: { id: matchId } } },
-            relations: ['matchEvent']
+            relations: ['matchEvent', 'taker']
         });
         for (const co of cornerEvents) {
             const teamName = co.team.toUpperCase() === 'HOME' ? 'PFA Academy' : 'Opponent';
+            let desc = '';
+            let pName = '';
+            if (co.taker) {
+                pName = `${co.taker.firstName} ${co.taker.lastName}`;
+                desc = `Corner kick for ${teamName} taken by ${pName}`;
+            } else {
+                desc = `Corner kick for ${teamName}`;
+            }
             timeline.push({
                 type: 'CORNER',
                 matchTime: co.matchEvent.matchTime,
-                description: `Corner kick for ${teamName}`,
-                primaryPlayerId: null,
-                primaryPlayerName: null
+                description: desc,
+                primaryPlayerId: co.taker ? Number(co.taker.id) : null,
+                primaryPlayerName: pName || null
             });
         }
 
@@ -426,6 +521,21 @@ export class MatchService {
                 matchTime: fk.matchEvent.matchTime,
                 description: desc,
                 primaryPlayerId: fk.taker ? Number(fk.taker.id) : null,
+                primaryPlayerName: pName || null
+            });
+        }
+
+        const actionEvents = await AppDataSource.getRepository(MatchActionEvent).find({
+            where: { matchEvent: { match: { id: matchId } } },
+            relations: ['matchEvent', 'player']
+        });
+        for (const ae of actionEvents) {
+            const pName = ae.player ? `${ae.player.firstName} ${ae.player.lastName}` : '';
+            timeline.push({
+                type: ae.actionType.toUpperCase(),
+                matchTime: ae.matchEvent.matchTime,
+                description: formatActionEventDescription(ae.actionType, ae.team, pName || null),
+                primaryPlayerId: ae.player ? Number(ae.player.id) : null,
                 primaryPlayerName: pName || null
             });
         }
@@ -456,6 +566,27 @@ export class MatchService {
                 photoUrl: player.passportUrl || null
             };
         });
+    }
+
+    async getMatchActiveLineup(matchId: number) {
+        const match = await AppDataSource.getRepository(Match).findOneOrFail({
+            where: { id: matchId },
+            relations: [
+                'startingLineup',
+                'startingLineup.playerProfile',
+                'substitutions',
+                'substitutions.playerIn',
+                'substitutions.playerIn.playerProfile',
+                'substitutions.playerOut',
+                'substitutions.playerOut.playerProfile'
+            ]
+        });
+
+        const squad = computeActivePitchSquad(match.startingLineup || [], match.substitutions || []);
+        return {
+            matchId: Number(match.id),
+            ...squad
+        };
     }
 
     async updateMatchScore(matchId: number, homeTeamScore: number, awayTeamScore: number, matchTime?: string) {
@@ -615,7 +746,7 @@ export class MatchService {
         });
     }
 
-    async recordCorner(matchId: number, team: string, matchTime: string) {
+    async recordCorner(matchId: number, team: string, matchTime: string, takerPlayerId?: number) {
         const match = await this.getMatchById(matchId);
         if (!match.isLive) {
             throw new Error('Cannot record corner. Match is not live.');
@@ -632,12 +763,64 @@ export class MatchService {
             });
             const savedBaseEvent = await matchEventRepository.save(baseEvent);
 
+            let taker;
+            if (takerPlayerId) {
+                taker = await transactionManager.getRepository(Player).findOne({ where: { id: takerPlayerId } });
+                if (!taker) {
+                    throw new Error(`Taker player not found with ID: ${takerPlayerId}`);
+                }
+            }
+
             const cornerEvent = cornerEventRepository.create({
                 id: Number(savedBaseEvent.id),
                 team,
+                taker,
                 matchEvent: savedBaseEvent
             });
             await cornerEventRepository.save(cornerEvent);
+        });
+    }
+
+    async recordActionEvent(matchId: number, actionType: string, team: string, matchTime: string, playerId?: number) {
+        const normalizedType = String(actionType || '').toUpperCase().trim() as MatchActionType;
+        if (!ALLOWED_MATCH_ACTION_TYPES.includes(normalizedType)) {
+            throw new Error(
+                `Unsupported match event type "${actionType}". Supported types: ${ALLOWED_MATCH_ACTION_TYPES.join(', ')}`
+            );
+        }
+
+        const match = await this.getMatchById(matchId);
+        if (!match.isLive) {
+            throw new Error('Cannot record match event. Match is not live.');
+        }
+
+        await AppDataSource.transaction(async (transactionManager) => {
+            const matchEventRepository = transactionManager.getRepository(MatchEvent);
+            const actionEventRepository = transactionManager.getRepository(MatchActionEvent);
+
+            const baseEvent = matchEventRepository.create({
+                match,
+                matchTime,
+                eventType: normalizedType
+            });
+            const savedBaseEvent = await matchEventRepository.save(baseEvent);
+
+            let player;
+            if (playerId) {
+                player = await transactionManager.getRepository(Player).findOne({ where: { id: playerId } });
+                if (!player) {
+                    throw new Error(`Player not found with ID: ${playerId}`);
+                }
+            }
+
+            const actionEvent = actionEventRepository.create({
+                id: Number(savedBaseEvent.id),
+                actionType: normalizedType,
+                team: team || 'HOME',
+                player,
+                matchEvent: savedBaseEvent
+            });
+            await actionEventRepository.save(actionEvent);
         });
     }
 

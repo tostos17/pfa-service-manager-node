@@ -200,6 +200,15 @@ router.get('/:id/lineup/details', async (req, res, next) => {
     }
 });
 
+router.get('/:id/lineup/active', async (req, res, next) => {
+    try {
+        const result = await matchService.getMatchActiveLineup(parseInt(req.params.id));
+        return res.json(result);
+    } catch (err) {
+        next(err);
+    }
+});
+
 router.post('/:id/cards', authenticateJwt, async (req, res, next) => {
     try {
         const cardType = (req.body.cardType || req.query.cardType) as string;
@@ -218,8 +227,32 @@ router.post('/:id/corners', authenticateJwt, async (req, res, next) => {
     try {
         const team = (req.body.team || req.query.team) as string;
         const matchTime = (req.body.matchTime || req.query.matchTime) as string;
+        const rawTakerId =
+            req.query.takerPlayerId ?? req.body.takerPlayerId ?? req.query.playerId ?? req.body.playerId;
+        const takerPlayerId =
+            rawTakerId !== undefined && rawTakerId !== '' && !isNaN(Number(rawTakerId))
+                ? parseInt(String(rawTakerId), 10)
+                : undefined;
 
-        await matchService.recordCorner(parseInt(req.params.id), team, matchTime);
+        await matchService.recordCorner(parseInt(req.params.id), team, matchTime, takerPlayerId);
+        return res.sendStatus(200);
+    } catch (err) {
+        next(err);
+    }
+});
+
+router.post('/:id/events', authenticateJwt, async (req, res, next) => {
+    try {
+        const eventType = (req.body.eventType || req.query.eventType || req.body.actionType || req.query.actionType) as string;
+        const team = (req.body.team || req.query.team || 'HOME') as string;
+        const matchTime = (req.body.matchTime || req.query.matchTime || '0') as string;
+        const rawPlayerId = req.query.playerId ?? req.body.playerId;
+        const playerId =
+            rawPlayerId !== undefined && rawPlayerId !== '' && !isNaN(Number(rawPlayerId))
+                ? parseInt(String(rawPlayerId), 10)
+                : undefined;
+
+        await matchService.recordActionEvent(parseInt(req.params.id), eventType, team, matchTime, playerId);
         return res.sendStatus(200);
     } catch (err) {
         next(err);

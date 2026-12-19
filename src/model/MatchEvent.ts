@@ -14,5 +14,5 @@ export class MatchEvent {
     matchTime!: string;
 
     @Column({ name: 'event_type', nullable: false })
-    eventType!: string; // 'GENERIC', 'FREEKICK', 'CARD', 'CORNER'
+    eventType!: string; // 'GENERIC', 'FREEKICK', 'CARD', 'CORNER', 'MISSED_PENALTY', 'MISSED_CHANCE', 'SHOT_ON_TARGET'
 }

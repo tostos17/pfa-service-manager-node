@@ -1,5 +1,6 @@
-import { Entity, PrimaryColumn, Column, OneToOne, JoinColumn } from 'typeorm';
+import { Entity, PrimaryColumn, Column, OneToOne, JoinColumn, ManyToOne } from 'typeorm';
 import { MatchEvent } from './MatchEvent';
+import { Player } from './Player';
 
 @Entity('events_corner')
 export class CornerEvent {
@@ -8,6 +9,10 @@ export class CornerEvent {
 
     @Column({ length: 50, nullable: false })
     team!: string; // HOME, AWAY
+
+    @ManyToOne(() => Player, { nullable: true, onDelete: 'SET NULL' })
+    @JoinColumn({ name: 'taker_id' })
+    taker?: Player;
 
     @OneToOne(() => MatchEvent, { onDelete: 'CASCADE' })
     @JoinColumn({ name: 'id' })
