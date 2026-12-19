@@ -214,15 +214,29 @@ export class MatchService {
         return await AppDataSource.getRepository(Match).save(match);
     }
 
-    async recordGoal(matchId: number, goalData: any, scorerPlayerId: number) {
+    async recordGoal(matchId: number, goalData: any, scorerPlayerId: number, assistPlayerId?: number) {
         const match = await this.getMatchById(matchId);
         if (!match.isLive) {
             throw new Error('Cannot record goal. Match is not live.');
         }
 
-        const scorer = await AppDataSource.getRepository(Player).findOne({ where: { id: scorerPlayerId } });
+        const isOwnGoal = goalData.isOwnGoal === true || goalData.isOwnGoal === 'true';
+        const playerRepo = AppDataSource.getRepository(Player);
+        const scorer = await playerRepo.findOne({ where: { id: scorerPlayerId } });
         if (!scorer) {
             throw new Error(`Player not found with ID: ${scorerPlayerId}`);
+        }
+
+        let assistPlayer: Player | undefined;
+        if (!isOwnGoal && assistPlayerId !== undefined && !isNaN(assistPlayerId) && Number(assistPlayerId) > 0) {
+            if (Number(assistPlayerId) === Number(scorerPlayerId)) {
+                throw new Error('Assist player cannot be the same as the goal scorer.');
+            }
+            const foundAssist = await playerRepo.findOne({ where: { id: assistPlayerId } });
+            if (!foundAssist) {
+                throw new Error(`Assist player not found with ID: ${assistPlayerId}`);
+            }
+            assistPlayer = foundAssist;
         }
 
         await AppDataSource.transaction(async (transactionManager) => {
@@ -231,11 +245,12 @@ export class MatchService {
             const goal = goalRepository.create({
                 match,
                 scorer,
+                assistPlayer,
                 matchTime: goalData.matchTime,
                 count: goalData.count,
                 isFreekick: goalData.isFreekick === true || goalData.isFreekick === 'true',
                 isPenalty: goalData.isPenalty === true || goalData.isPenalty === 'true',
-                isOwnGoal: goalData.isOwnGoal === true || goalData.isOwnGoal === 'true'
+                isOwnGoal
             });
 
             if (match.isHomeMatch) {
@@ -399,7 +414,7 @@ export class MatchService {
     async getMatchTimeline(matchId: number) {
         const match = await AppDataSource.getRepository(Match).findOneOrFail({
             where: { id: matchId },
-            relations: ['goalsScored', 'goalsScored.scorer', 'substitutions', 'substitutions.playerIn', 'substitutions.playerOut']
+            relations: ['goalsScored', 'goalsScored.scorer', 'goalsScored.assistPlayer', 'substitutions', 'substitutions.playerIn', 'substitutions.playerOut']
         });
 
         const timeline: any[] = [];
@@ -407,15 +422,21 @@ export class MatchService {
         if (match.goalsScored) {
             for (const goal of match.goalsScored) {
                 const scorerName = goal.scorer ? `${goal.scorer.firstName} ${goal.scorer.lastName}` : 'Unknown';
-                const desc = (goal.isOwnGoal ? 'Own Goal' : goal.isPenalty ? 'Penalty Goal' : goal.isFreekick ? 'Freekick Goal' : 'Goal')
+                const assistName = goal.assistPlayer ? `${goal.assistPlayer.firstName} ${goal.assistPlayer.lastName}` : null;
+                let desc = (goal.isOwnGoal ? 'Own Goal' : goal.isPenalty ? 'Penalty Goal' : goal.isFreekick ? 'Freekick Goal' : 'Goal')
                     + ` scored by ${scorerName}`;
+                if (assistName && !goal.isOwnGoal) {
+                    desc += ` (Assist: ${assistName})`;
+                }
 
                 timeline.push({
                     type: 'GOAL',
                     matchTime: goal.matchTime,
                     description: desc,
                     primaryPlayerId: goal.scorer ? Number(goal.scorer.id) : null,
-                    primaryPlayerName: scorerName
+                    primaryPlayerName: scorerName,
+                    secondaryPlayerId: goal.assistPlayer && !goal.isOwnGoal ? Number(goal.assistPlayer.id) : null,
+                    secondaryPlayerName: !goal.isOwnGoal ? assistName : null
                 });
             }
         }

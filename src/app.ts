@@ -20,6 +20,7 @@ import staffRouter from './controller/StaffController';
 import parentOnboardingRouter from './controller/ParentOnboardingController';
 import centreRouter from './controller/CentreController';
 import assessmentRouter from './controller/AssessmentController';
+import rankingsRouter from './controller/RankingsController';
 import { errorHandler } from './middleware/errorHandler';
 
 dotenv.config();
@@ -58,6 +59,7 @@ app.use('/api/v1/admin/staff', staffRouter);
 app.use('/api/v1/onboarding', parentOnboardingRouter);
 app.use('/api/v1/centres', centreRouter);
 app.use('/api/v1/assessments', assessmentRouter);
+app.use('/api/v1/rankings', rankingsRouter);
 app.use('/api/v1', infoHubRouter);
 
 // Global Error Handler

@@ -111,8 +111,14 @@ router.put('/:id/lineup', authenticateJwt, async (req, res, next) => {
 
 router.post('/:id/goals', authenticateJwt, async (req, res, next) => {
     try {
-        const scorerPlayerId = parseInt(req.query.scorerPlayerId as string);
-        await matchService.recordGoal(parseInt(req.params.id), req.body, scorerPlayerId);
+        const scorerPlayerId = parseInt((req.query.scorerPlayerId || req.body.scorerPlayerId) as string, 10);
+        const rawAssistId = req.query.assistPlayerId ?? req.body.assistPlayerId;
+        const parsedAssistId =
+            rawAssistId !== undefined && rawAssistId !== null && String(rawAssistId).trim() !== ''
+                ? parseInt(String(rawAssistId), 10)
+                : NaN;
+        const assistPlayerId = !isNaN(parsedAssistId) && parsedAssistId > 0 ? parsedAssistId : undefined;
+        await matchService.recordGoal(parseInt(req.params.id, 10), req.body, scorerPlayerId, assistPlayerId);
         return res.sendStatus(200);
     } catch (err) {
         next(err);

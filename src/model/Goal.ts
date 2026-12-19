@@ -18,6 +18,10 @@ export class Goal {
     @JoinColumn({ name: 'scorer_id' })
     scorer!: Player;
 
+    @ManyToOne(() => Player, { nullable: true, onDelete: 'SET NULL' })
+    @JoinColumn({ name: 'assist_player_id' })
+    assistPlayer?: Player;
+
     @Column({ name: 'goal_count', type: 'integer', nullable: true })
     count?: number;
 
