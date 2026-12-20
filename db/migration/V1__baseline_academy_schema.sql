@@ -3,10 +3,11 @@
 -- File: V1__baseline_academy_schema.sql
 -- Platform Target: PostgreSQL 16+
 -- Scope: Complete Pioneers Football Academy Enterprise Schema
---        (Collapsed from V1 - V15: Core Auth, Multi-Centre, Onboarding,
---         Progression Phases, Billing & Tuition Discounts, Expenses,
---         Match Center & Live Events, Training & Attendance,
---         Player Technical Assessments, and Information Hub)
+--        (Consolidated Fresh Deployment Baseline: Core Auth, Multi-Centre,
+--         Onboarding, Progression Phases, Billing & Tuition Discounts,
+--         Expenses, Match Center, Live Events, Goal Assists & Attacking
+--         Actions, Training & Attendance, Player Technical Assessments,
+--         and Information Hub)
 -- =============================================================================
 
 -- -----------------------------------------------------------------------------
@@ -278,14 +279,15 @@ CREATE TABLE matches (
 );
 
 CREATE TABLE goals (
-    id          BIGSERIAL PRIMARY KEY,
-    match_id    BIGINT NOT NULL REFERENCES matches(id) ON DELETE CASCADE,
-    match_time  VARCHAR(255) NOT NULL,
-    scorer_id   BIGINT NOT NULL REFERENCES players(id) ON DELETE RESTRICT,
-    goal_count  INTEGER,
-    is_freekick BOOLEAN NOT NULL DEFAULT FALSE,
-    is_penalty  BOOLEAN NOT NULL DEFAULT FALSE,
-    is_own_goal BOOLEAN NOT NULL DEFAULT FALSE
+    id               BIGSERIAL PRIMARY KEY,
+    match_id         BIGINT NOT NULL REFERENCES matches(id) ON DELETE CASCADE,
+    match_time       VARCHAR(255) NOT NULL,
+    scorer_id        BIGINT NOT NULL REFERENCES players(id) ON DELETE RESTRICT,
+    assist_player_id BIGINT REFERENCES players(id) ON DELETE SET NULL,
+    goal_count       INTEGER,
+    is_freekick      BOOLEAN NOT NULL DEFAULT FALSE,
+    is_penalty       BOOLEAN NOT NULL DEFAULT FALSE,
+    is_own_goal      BOOLEAN NOT NULL DEFAULT FALSE
 );
 
 CREATE TABLE substitutions (
@@ -323,8 +325,17 @@ CREATE TABLE events_card (
 );
 
 CREATE TABLE events_corner (
-    id   BIGINT PRIMARY KEY REFERENCES match_events(id) ON DELETE CASCADE,
-    team VARCHAR(50) NOT NULL
+    id       BIGINT PRIMARY KEY REFERENCES match_events(id) ON DELETE CASCADE,
+    team     VARCHAR(50) NOT NULL,
+    taker_id BIGINT REFERENCES players(id) ON DELETE SET NULL
+);
+
+-- Supports match attacking/defensive actions: MISSED_PENALTY, MISSED_CHANCE, SHOT_ON_TARGET, SAVE
+CREATE TABLE events_action (
+    id          BIGINT PRIMARY KEY REFERENCES match_events(id) ON DELETE CASCADE,
+    action_type VARCHAR(50) NOT NULL,
+    team        VARCHAR(50) NOT NULL,
+    player_id   BIGINT REFERENCES players(id) ON DELETE SET NULL
 );
 
 CREATE TABLE match_starting_lineup (
@@ -456,8 +467,11 @@ CREATE INDEX idx_expenses_term             ON academy_expenses(term_id);
 CREATE INDEX idx_expenses_status           ON academy_expenses(status);
 CREATE INDEX idx_expenses_date             ON academy_expenses(expense_date);
 CREATE INDEX idx_expenses_centre_term      ON academy_expenses(centre_id, term_id);
+CREATE INDEX idx_goals_assist_player       ON goals(assist_player_id);
 CREATE INDEX idx_substitutions_match       ON substitutions(match_id);
 CREATE INDEX idx_match_events_root         ON match_events(match_id);
+CREATE INDEX idx_events_corner_taker       ON events_corner(taker_id);
+CREATE INDEX idx_events_action_player      ON events_action(player_id);
 CREATE INDEX idx_attendance_lines_event    ON player_attendance_lines(event_id);
 CREATE INDEX idx_training_sessions_centre  ON training_sessions(centre_id);
 CREATE INDEX idx_training_sessions_scope   ON training_sessions(scope);

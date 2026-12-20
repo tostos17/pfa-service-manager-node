@@ -1,15 +1,38 @@
 import { Request, Response, NextFunction } from 'express';
 import jwt from 'jsonwebtoken';
+import { sessionService } from '../service/SessionService';
+
+export interface AuthenticatedUser {
+    id: number;
+    username: string;
+    roles: string[];
+    centreId?: number | null;
+    centreName?: string | null;
+    sid?: string;
+}
 
 export interface AuthenticatedRequest extends Request {
-    user?: {
-        id: number;
-        username: string;
-        roles: string[];
-        centreId?: number | null;
-        centreName?: string | null;
-    };
+    user?: AuthenticatedUser;
+    sessionExpiresAt?: number;
 }
+
+export const getJwtSecret = (): string => {
+    return process.env.JWT_SECRET || 'supersecretkeyformigratedpfaapp';
+};
+
+export const extractTokenFromRequest = (req: Request): string => {
+    const authHeader = req.headers.authorization;
+    if (authHeader && authHeader.startsWith('Bearer ')) {
+        return authHeader.split(' ')[1];
+    }
+    if (req.query.token && typeof req.query.token === 'string') {
+        return req.query.token;
+    }
+    if (req.body && typeof req.body.token === 'string') {
+        return req.body.token;
+    }
+    return '';
+};
 
 export const isCrossCentreRole = (roles?: string[]): boolean => {
     if (!roles || roles.length === 0) return false;
@@ -36,17 +59,22 @@ export const authenticateJwt = (req: AuthenticatedRequest, res: Response, next: 
     }
 
     try {
-        const decoded = jwt.verify(token, process.env.JWT_SECRET || 'supersecretkeyformigratedpfaapp') as {
-            id: number;
-            username: string;
-            roles: string[];
-            centreId?: number | null;
-            centreName?: string | null;
-        };
+        const decoded = jwt.verify(token, getJwtSecret()) as AuthenticatedUser;
+
+        const activeSession = sessionService.validateAndTouchSession(decoded.sid);
+        if (!activeSession) {
+            return res.status(401).json({
+                success: false,
+                error: 'Unauthorized',
+                message: 'Session expired due to inactivity. Please log in again.'
+            });
+        }
+
         req.user = decoded;
+        req.sessionExpiresAt = activeSession.expiresAt;
         return next();
     } catch (error) {
-        return res.status(403).json({ success: false, error: 'Forbidden', message: 'Invalid or expired token' });
+        return res.status(401).json({ success: false, error: 'Unauthorized', message: 'Invalid or expired token' });
     }
 };
 

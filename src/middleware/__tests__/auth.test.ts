@@ -1,4 +1,5 @@
 import { authenticateJwt, requireRoles, AuthenticatedRequest } from '../auth';
+import { sessionService } from '../../service/SessionService';
 import jwt from 'jsonwebtoken';
 import { Response, NextFunction } from 'express';
 
@@ -10,6 +11,7 @@ describe('auth middleware unit tests', () => {
     let nextFunction: NextFunction = jest.fn();
 
     beforeEach(() => {
+        sessionService.clearAll();
         mockRequest = {
             headers: {},
             query: {}
@@ -32,8 +34,9 @@ describe('auth middleware unit tests', () => {
             expect(nextFunction).not.toHaveBeenCalled();
         });
 
-        test('calls next() if authorization header contains a valid token', () => {
-            const mockUserPayload = { id: 10, username: 'admin', roles: ['ROLE_ADMIN'] };
+        test('calls next() if authorization header contains a valid token with an active session', () => {
+            const session = sessionService.createSession(10, 'admin');
+            const mockUserPayload = { id: 10, username: 'admin', roles: ['ROLE_ADMIN'], sid: session.sid };
             mockRequest.headers = { authorization: 'Bearer validtoken' };
             (jwt.verify as jest.Mock).mockReturnValue(mockUserPayload);
 
@@ -41,11 +44,13 @@ describe('auth middleware unit tests', () => {
 
             expect(jwt.verify).toHaveBeenCalledWith('validtoken', expect.any(String));
             expect(mockRequest.user).toEqual(mockUserPayload);
+            expect(mockRequest.sessionExpiresAt).toBeDefined();
             expect(nextFunction).toHaveBeenCalled();
         });
 
-        test('calls next() if query parameter contains a valid token', () => {
-            const mockUserPayload = { id: 30, username: 'parent', roles: ['ROLE_PARENT'] };
+        test('calls next() if query parameter contains a valid token with an active session', () => {
+            const session = sessionService.createSession(30, 'parent');
+            const mockUserPayload = { id: 30, username: 'parent', roles: ['ROLE_PARENT'], sid: session.sid };
             mockRequest.query = { token: 'validquerytoken' };
             (jwt.verify as jest.Mock).mockReturnValue(mockUserPayload);
 
@@ -56,7 +61,27 @@ describe('auth middleware unit tests', () => {
             expect(nextFunction).toHaveBeenCalled();
         });
 
-        test('returns 403 if token is invalid', () => {
+        test('returns 401 if session has expired or been revoked', () => {
+            const session = sessionService.createSession(10, 'admin');
+            sessionService.revokeSession(session.sid);
+            const mockUserPayload = { id: 10, username: 'admin', roles: ['ROLE_ADMIN'], sid: session.sid };
+            mockRequest.headers = { authorization: 'Bearer validtoken' };
+            (jwt.verify as jest.Mock).mockReturnValue(mockUserPayload);
+
+            authenticateJwt(mockRequest as AuthenticatedRequest, mockResponse as Response, nextFunction);
+
+            expect(mockResponse.status).toHaveBeenCalledWith(401);
+            expect(mockResponse.json).toHaveBeenCalledWith(
+                expect.objectContaining({
+                    success: false,
+                    error: 'Unauthorized',
+                    message: expect.stringContaining('inactivity')
+                })
+            );
+            expect(nextFunction).not.toHaveBeenCalled();
+        });
+
+        test('returns 401 if token is invalid', () => {
             mockRequest.headers = { authorization: 'Bearer invalidtoken' };
             (jwt.verify as jest.Mock).mockImplementation(() => {
                 throw new Error('invalid signature');
@@ -64,7 +89,7 @@ describe('auth middleware unit tests', () => {
 
             authenticateJwt(mockRequest as AuthenticatedRequest, mockResponse as Response, nextFunction);
 
-            expect(mockResponse.status).toHaveBeenCalledWith(403);
+            expect(mockResponse.status).toHaveBeenCalledWith(401);
             expect(nextFunction).not.toHaveBeenCalled();
         });
     });

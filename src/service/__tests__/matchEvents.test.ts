@@ -70,5 +70,11 @@ describe('MatchService active pitch squad & action event helpers', () => {
         expect(formatActionEventDescription(MatchActionType.SHOT_ON_TARGET, 'AWAY', null)).toBe(
             'Shot on Target for Opponent'
         );
+        expect(formatActionEventDescription(MatchActionType.SAVE, 'HOME', 'Musa Bello')).toBe(
+            'Save by Musa Bello (PFA Academy)'
+        );
+        expect(formatActionEventDescription(MatchActionType.SAVE, 'AWAY', null)).toBe(
+            'Save for Opponent'
+        );
     });
 });

@@ -5,7 +5,8 @@ import { Player } from './Player';
 export enum MatchActionType {
     MISSED_PENALTY = 'MISSED_PENALTY',
     MISSED_CHANCE = 'MISSED_CHANCE',
-    SHOT_ON_TARGET = 'SHOT_ON_TARGET'
+    SHOT_ON_TARGET = 'SHOT_ON_TARGET',
+    SAVE = 'SAVE'
 }
 
 export const ALLOWED_MATCH_ACTION_TYPES = Object.values(MatchActionType);
@@ -16,7 +17,7 @@ export class MatchActionEvent {
     id!: number;
 
     @Column({ name: 'action_type', length: 50, nullable: false })
-    actionType!: string; // MISSED_PENALTY, MISSED_CHANCE, SHOT_ON_TARGET
+    actionType!: string; // MISSED_PENALTY, MISSED_CHANCE, SHOT_ON_TARGET, SAVE
 
     @Column({ length: 50, nullable: false })
     team!: string; // HOME, AWAY

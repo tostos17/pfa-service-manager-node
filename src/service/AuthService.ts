@@ -13,13 +13,39 @@ import { storageService } from './StorageService';
 import { centreService } from './CentreService';
 import { financialAuditService } from './FinancialAuditService';
 import { appCache, CACHE_KEYS } from '../config/cache';
-import { isCrossCentreRole } from '../middleware/auth';
+import { isCrossCentreRole, getJwtSecret, AuthenticatedUser } from '../middleware/auth';
+import { sessionService } from './SessionService';
 import bcrypt from 'bcryptjs';
 import jwt from 'jsonwebtoken';
 import { randomUUID } from 'crypto';
 
 export class AuthService {
     private defaultPass = 'Access123';
+
+    private createSessionToken(payload: Omit<AuthenticatedUser, 'sid'>) {
+        const session = sessionService.createSession(Number(payload.id), payload.username);
+        const token = jwt.sign(
+            { ...payload, sid: session.sid },
+            getJwtSecret(),
+            { expiresIn: (process.env.JWT_MAX_LIFETIME || '12h') as jwt.SignOptions['expiresIn'] }
+        );
+        return {
+            token,
+            session
+        };
+    }
+
+    logout(token?: string) {
+        if (token) {
+            try {
+                const decoded = jwt.verify(token, getJwtSecret(), { ignoreExpiration: true }) as AuthenticatedUser;
+                sessionService.revokeSession(decoded.sid);
+            } catch {
+                // Ignore malformed tokens during logout; client session will still be cleared
+            }
+        }
+        return { message: 'Session closed successfully' };
+    }
 
     async register(request: any) {
         const userRepository = AppDataSource.getRepository(User);
@@ -54,11 +80,11 @@ export class AuthService {
 
         await userRepository.save(user);
 
-        const token = jwt.sign(
-            { id: user.id, username: user.username, roles: user.roles.map((r) => r.name) },
-            process.env.JWT_SECRET || 'supersecretkeyformigratedpfaapp',
-            { expiresIn: '24h' }
-        );
+        const { token } = this.createSessionToken({
+            id: user.id,
+            username: user.username,
+            roles: user.roles.map((r) => r.name)
+        });
 
         return {
             token,
@@ -91,11 +117,13 @@ export class AuthService {
         const centreId = !crossCentre && user.coach?.centre ? Number(user.coach.centre.id) : null;
         const centreName = !crossCentre && user.coach?.centre ? user.coach.centre.name : null;
 
-        const token = jwt.sign(
-            { id: user.id, username: user.username, roles: roleNames, centreId, centreName },
-            process.env.JWT_SECRET || 'supersecretkeyformigratedpfaapp',
-            { expiresIn: '24h' }
-        );
+        const { token, session } = this.createSessionToken({
+            id: user.id,
+            username: user.username,
+            roles: roleNames,
+            centreId,
+            centreName
+        });
 
         return {
             token,
@@ -103,7 +131,9 @@ export class AuthService {
             requirePasswordChange: user.requirePasswordChange,
             roles: roleNames,
             centreId,
-            centreName
+            centreName,
+            sessionTimeoutMs: sessionService.getInactivityTimeoutMs(),
+            sessionExpiresAt: session.expiresAt
         };
     }
 
@@ -156,17 +186,13 @@ export class AuthService {
         });
         await AppDataSource.getRepository(Coach).save(coach);
 
-        const token = jwt.sign(
-            {
-                id: savedUser.id,
-                username: savedUser.username,
-                roles: savedUser.roles.map((r) => r.name),
-                centreId: Number(assignedCentre.id),
-                centreName: assignedCentre.name
-            },
-            process.env.JWT_SECRET || 'supersecretkeyformigratedpfaapp',
-            { expiresIn: '24h' }
-        );
+        const { token } = this.createSessionToken({
+            id: savedUser.id,
+            username: savedUser.username,
+            roles: savedUser.roles.map((r) => r.name),
+            centreId: Number(assignedCentre.id),
+            centreName: assignedCentre.name
+        });
 
         return { token, username: savedUser.username, employeeId, coach };
     }
@@ -315,11 +341,11 @@ export class AuthService {
         });
         await AppDataSource.getRepository(Admin).save(admin);
 
-        const token = jwt.sign(
-            { id: savedUser.id, username: savedUser.username, roles: savedUser.roles.map((r) => r.name) },
-            process.env.JWT_SECRET || 'supersecretkeyformigratedpfaapp',
-            { expiresIn: '24h' }
-        );
+        const { token } = this.createSessionToken({
+            id: savedUser.id,
+            username: savedUser.username,
+            roles: savedUser.roles.map((r) => r.name)
+        });
 
         return { token, username: savedUser.username };
     }
@@ -367,11 +393,11 @@ export class AuthService {
         });
         await AppDataSource.getRepository(Director).save(director);
 
-        const token = jwt.sign(
-            { id: savedUser.id, username: savedUser.username, roles: savedUser.roles.map((r) => r.name) },
-            process.env.JWT_SECRET || 'supersecretkeyformigratedpfaapp',
-            { expiresIn: '24h' }
-        );
+        const { token } = this.createSessionToken({
+            id: savedUser.id,
+            username: savedUser.username,
+            roles: savedUser.roles.map((r) => r.name)
+        });
 
         return { message: 'Director registered successfully', token, username: savedUser.username, employeeId, director };
     }

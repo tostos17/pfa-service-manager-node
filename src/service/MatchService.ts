@@ -90,7 +90,8 @@ export const formatActionEventDescription = (actionType: string, team: string, p
     const labelMap: Record<string, string> = {
         [MatchActionType.MISSED_PENALTY]: 'Missed Penalty',
         [MatchActionType.MISSED_CHANCE]: 'Missed Chance',
-        [MatchActionType.SHOT_ON_TARGET]: 'Shot on Target'
+        [MatchActionType.SHOT_ON_TARGET]: 'Shot on Target',
+        [MatchActionType.SAVE]: 'Save'
     };
     const label = labelMap[actionType.toUpperCase()] || actionType;
     if (playerName && playerName.trim()) {

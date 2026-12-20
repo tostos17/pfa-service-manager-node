@@ -1,7 +1,12 @@
 import { Response, Router } from 'express';
 import { authService } from '../service/AuthService';
+import { sessionService } from '../service/SessionService';
 import multer from 'multer';
-import { authenticateJwt, requireRoles } from '../middleware/auth';
+import {
+    authenticateJwt,
+    AuthenticatedRequest,
+    extractTokenFromRequest
+} from '../middleware/auth';
 
 const upload = multer({ storage: multer.memoryStorage() });
 const router = Router();
@@ -13,6 +18,40 @@ router.post('/login', async (req, res, next) => {
     } catch (err) {
         next(err);
     }
+});
+
+router.post('/logout', (req, res, next) => {
+    try {
+        const token = extractTokenFromRequest(req);
+        const result = authService.logout(token);
+        return res.json({ success: true, message: result.message });
+    } catch (err) {
+        next(err);
+    }
+});
+
+router.post('/heartbeat', authenticateJwt, (req: AuthenticatedRequest, res: Response) => {
+    return res.json({
+        success: true,
+        body: {
+            active: true,
+            expiresAt: req.sessionExpiresAt,
+            timeoutMs: sessionService.getInactivityTimeoutMs()
+        }
+    });
+});
+
+router.get('/session', authenticateJwt, (req: AuthenticatedRequest, res: Response) => {
+    return res.json({
+        success: true,
+        body: {
+            active: true,
+            username: req.user?.username,
+            roles: req.user?.roles || [],
+            expiresAt: req.sessionExpiresAt,
+            timeoutMs: sessionService.getInactivityTimeoutMs()
+        }
+    });
 });
 
 router.post('/register', async (req, res, next) => {
