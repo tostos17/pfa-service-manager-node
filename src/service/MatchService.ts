@@ -85,6 +85,45 @@ export const computeActivePitchSquad = (
     };
 };
 
+export type TimelineEventSource = 'GOAL' | 'SUBSTITUTION' | 'CARD' | 'CORNER' | 'FREEKICK' | 'ACTION' | 'STATE';
+
+export const assertMatchCanRecordDetails = (
+    match: Pick<Match, 'status' | 'isLive' | 'ended'>,
+    actionLabel: string
+): void => {
+    if (match.status === 'CANCELLED') {
+        throw new Error(`Cannot record ${actionLabel}. Match has been cancelled.`);
+    }
+    if (!match.isLive && !match.ended) {
+        throw new Error(`Cannot record ${actionLabel}. Start the match live or mark it as completed first.`);
+    }
+};
+
+export const applyGoalScoreDelta = (
+    match: Pick<Match, 'isHomeMatch' | 'homeTeamScore' | 'awayTeamScore'>,
+    isOwnGoal: boolean,
+    direction: 1 | -1
+): { homeTeamScore: number; awayTeamScore: number } => {
+    let home = Number(match.homeTeamScore || 0);
+    let away = Number(match.awayTeamScore || 0);
+
+    if (match.isHomeMatch) {
+        if (!isOwnGoal) {
+            home = Math.max(0, home + direction);
+        } else {
+            away = Math.max(0, away + direction);
+        }
+    } else {
+        if (!isOwnGoal) {
+            away = Math.max(0, away + direction);
+        } else {
+            home = Math.max(0, home + direction);
+        }
+    }
+
+    return { homeTeamScore: home, awayTeamScore: away };
+};
+
 export const formatActionEventDescription = (actionType: string, team: string, playerName?: string | null): string => {
     const teamName = team && team.toUpperCase() === 'HOME' ? 'PFA Academy' : 'Opponent';
     const labelMap: Record<string, string> = {
@@ -215,11 +254,15 @@ export class MatchService {
         return await AppDataSource.getRepository(Match).save(match);
     }
 
-    async recordGoal(matchId: number, goalData: any, scorerPlayerId: number, assistPlayerId?: number) {
+    async recordGoal(
+        matchId: number,
+        goalData: any,
+        scorerPlayerId: number,
+        assistPlayerId?: number,
+        updateScore: boolean = true
+    ) {
         const match = await this.getMatchById(matchId);
-        if (!match.isLive) {
-            throw new Error('Cannot record goal. Match is not live.');
-        }
+        assertMatchCanRecordDetails(match, 'goal');
 
         const isOwnGoal = goalData.isOwnGoal === true || goalData.isOwnGoal === 'true';
         const playerRepo = AppDataSource.getRepository(Player);
@@ -247,37 +290,27 @@ export class MatchService {
                 match,
                 scorer,
                 assistPlayer,
-                matchTime: goalData.matchTime,
+                matchTime: String(goalData.matchTime ?? '0').trim() || '0',
                 count: goalData.count,
                 isFreekick: goalData.isFreekick === true || goalData.isFreekick === 'true',
                 isPenalty: goalData.isPenalty === true || goalData.isPenalty === 'true',
                 isOwnGoal
             });
 
-            if (match.isHomeMatch) {
-                if (!goal.isOwnGoal) {
-                    match.homeTeamScore += 1;
-                } else {
-                    match.awayTeamScore += 1;
-                }
-            } else {
-                if (!goal.isOwnGoal) {
-                    match.awayTeamScore += 1;
-                } else {
-                    match.homeTeamScore += 1;
-                }
+            if (updateScore) {
+                const nextScores = applyGoalScoreDelta(match, goal.isOwnGoal, 1);
+                match.homeTeamScore = nextScores.homeTeamScore;
+                match.awayTeamScore = nextScores.awayTeamScore;
+                await transactionManager.getRepository(Match).save(match);
             }
 
             await goalRepository.save(goal);
-            await transactionManager.getRepository(Match).save(match);
         });
     }
 
     async recordSubstitution(matchId: number, subData: any, playerInId: number, playerOutId: number) {
         const match = await this.getMatchById(matchId);
-        if (!match.isLive) {
-            throw new Error('Cannot record substitution. Match is not live.');
-        }
+        assertMatchCanRecordDetails(match, 'substitution');
 
         const playerIn = await AppDataSource.getRepository(Player).findOne({ where: { id: playerInId } });
         const playerOut = await AppDataSource.getRepository(Player).findOne({ where: { id: playerOutId } });
@@ -290,7 +323,7 @@ export class MatchService {
             const subRepository = transactionManager.getRepository(Substitution);
             const sub = subRepository.create({
                 match,
-                matchTime: subData.matchTime,
+                matchTime: String(subData.matchTime ?? '0').trim() || '0',
                 playerIn,
                 playerOut
             });
@@ -300,15 +333,13 @@ export class MatchService {
 
     async recordGenericEvent(matchId: number, eventData: any) {
         const match = await this.getMatchById(matchId);
-        if (!match.isLive) {
-            throw new Error('Cannot record event. Match is not live.');
-        }
+        assertMatchCanRecordDetails(match, 'event');
 
         await AppDataSource.transaction(async (transactionManager) => {
             const matchEventRepository = transactionManager.getRepository(MatchEvent);
             const baseEvent = matchEventRepository.create({
                 match,
-                matchTime: eventData.matchTime,
+                matchTime: String(eventData.matchTime ?? '0').trim() || '0',
                 eventType: 'GENERIC'
             });
             const savedBaseEvent = await matchEventRepository.save(baseEvent);
@@ -321,6 +352,85 @@ export class MatchService {
             });
             await stateEventRepository.save(stateEvent);
         });
+    }
+
+    async finalizeOfflineMatch(
+        matchId: number,
+        options: {
+            homeTeamScore?: number;
+            awayTeamScore?: number;
+            halfDuration?: number;
+            homeTeamPenaltyScore?: number;
+            awayTeamPenaltyScore?: number;
+        } = {}
+    ) {
+        const match = await this.getMatchById(matchId);
+        if (match.status === 'CANCELLED') {
+            throw new Error('Cannot enter results for a cancelled match.');
+        }
+
+        if (options.homeTeamScore !== undefined && !isNaN(Number(options.homeTeamScore))) {
+            match.homeTeamScore = Math.max(0, Math.floor(Number(options.homeTeamScore)));
+        }
+        if (options.awayTeamScore !== undefined && !isNaN(Number(options.awayTeamScore))) {
+            match.awayTeamScore = Math.max(0, Math.floor(Number(options.awayTeamScore)));
+        }
+        if (options.homeTeamPenaltyScore !== undefined && !isNaN(Number(options.homeTeamPenaltyScore))) {
+            match.homeTeamPenaltyScore = Math.max(0, Math.floor(Number(options.homeTeamPenaltyScore)));
+        }
+        if (options.awayTeamPenaltyScore !== undefined && !isNaN(Number(options.awayTeamPenaltyScore))) {
+            match.awayTeamPenaltyScore = Math.max(0, Math.floor(Number(options.awayTeamPenaltyScore)));
+        }
+        if (options.halfDuration !== undefined && !isNaN(Number(options.halfDuration))) {
+            const dur = Math.floor(Number(options.halfDuration));
+            if (dur < 1 || dur > 120) {
+                throw new Error('Half duration must be between 1 and 120 minutes.');
+            }
+            match.halfDuration = dur;
+        }
+
+        match.started = true;
+        match.isLive = false;
+        match.ended = true;
+        match.isExtraTime = false;
+        match.isPenaltyShootout = false;
+        match.status = 'COMPLETED';
+        match.currentHalfStart = undefined;
+
+        await AppDataSource.transaction(async (transactionManager) => {
+            await transactionManager.getRepository(Match).save(match);
+
+            const existingConcluded = await transactionManager
+                .getRepository(MatchStateEvent)
+                .findOne({
+                    where: {
+                        stateName: 'MATCH_CONCLUDED',
+                        matchEvent: { match: { id: matchId } }
+                    },
+                    relations: ['matchEvent']
+                });
+
+            if (!existingConcluded) {
+                const matchEventRepository = transactionManager.getRepository(MatchEvent);
+                const stateEventRepository = transactionManager.getRepository(MatchStateEvent);
+
+                const baseEvent = matchEventRepository.create({
+                    match,
+                    matchTime: 'FT',
+                    eventType: 'GENERIC'
+                });
+                const savedBaseEvent = await matchEventRepository.save(baseEvent);
+
+                const endEvent = stateEventRepository.create({
+                    id: Number(savedBaseEvent.id),
+                    stateName: 'MATCH_CONCLUDED',
+                    matchEvent: savedBaseEvent
+                });
+                await stateEventRepository.save(endEvent);
+            }
+        });
+
+        return match;
     }
 
     async endMatch(matchId: number) {
@@ -401,14 +511,15 @@ export class MatchService {
 
     async recordPenaltyScore(matchId: number, homePenalties: number, awayPenalties: number) {
         const match = await this.getMatchById(matchId);
-        if (!match.isLive) {
-            throw new Error('Cannot record penalty score. Match is not live.');
-        }
-        if (!match.isPenaltyShootout) {
+        assertMatchCanRecordDetails(match, 'penalty score');
+        if (match.isLive && !match.isPenaltyShootout) {
             throw new Error('Cannot log shootout tallies unless match status is explicitly set to penalty shootout.');
         }
-        match.homeTeamPenaltyScore = homePenalties;
-        match.awayTeamPenaltyScore = awayPenalties;
+        if (!Number.isFinite(homePenalties) || homePenalties < 0 || !Number.isFinite(awayPenalties) || awayPenalties < 0) {
+            throw new Error('Penalty scores must be non-negative numbers.');
+        }
+        match.homeTeamPenaltyScore = Math.floor(homePenalties);
+        match.awayTeamPenaltyScore = Math.floor(awayPenalties);
         return await AppDataSource.getRepository(Match).save(match);
     }
 
@@ -431,6 +542,8 @@ export class MatchService {
                 }
 
                 timeline.push({
+                    eventId: Number(goal.id),
+                    eventSource: 'GOAL' as TimelineEventSource,
                     type: 'GOAL',
                     matchTime: goal.matchTime,
                     description: desc,
@@ -449,6 +562,8 @@ export class MatchService {
                 const desc = `Substitution: In - ${pInName}, Out - ${pOutName}`;
 
                 timeline.push({
+                    eventId: Number(sub.id),
+                    eventSource: 'SUBSTITUTION' as TimelineEventSource,
                     type: 'SUBSTITUTION',
                     matchTime: sub.matchTime,
                     description: desc,
@@ -466,6 +581,8 @@ export class MatchService {
         });
         for (const se of stateEvents) {
             timeline.push({
+                eventId: Number(se.matchEvent.id),
+                eventSource: 'STATE' as TimelineEventSource,
                 type: 'STATE_CHANGE',
                 matchTime: se.matchEvent.matchTime,
                 description: se.stateName,
@@ -492,6 +609,8 @@ export class MatchService {
             }
 
             timeline.push({
+                eventId: Number(ce.matchEvent.id),
+                eventSource: 'CARD' as TimelineEventSource,
                 type,
                 matchTime: ce.matchEvent.matchTime,
                 description: desc,
@@ -515,6 +634,8 @@ export class MatchService {
                 desc = `Corner kick for ${teamName}`;
             }
             timeline.push({
+                eventId: Number(co.matchEvent.id),
+                eventSource: 'CORNER' as TimelineEventSource,
                 type: 'CORNER',
                 matchTime: co.matchEvent.matchTime,
                 description: desc,
@@ -539,6 +660,8 @@ export class MatchService {
             }
 
             timeline.push({
+                eventId: Number(fk.matchEvent.id),
+                eventSource: 'FREEKICK' as TimelineEventSource,
                 type: 'FREEKICK',
                 matchTime: fk.matchEvent.matchTime,
                 description: desc,
@@ -554,6 +677,8 @@ export class MatchService {
         for (const ae of actionEvents) {
             const pName = ae.player ? `${ae.player.firstName} ${ae.player.lastName}` : '';
             timeline.push({
+                eventId: Number(ae.matchEvent.id),
+                eventSource: 'ACTION' as TimelineEventSource,
                 type: ae.actionType.toUpperCase(),
                 matchTime: ae.matchEvent.matchTime,
                 description: formatActionEventDescription(ae.actionType, ae.team, pName || null),
@@ -611,13 +736,86 @@ export class MatchService {
         };
     }
 
-    async updateMatchScore(matchId: number, homeTeamScore: number, awayTeamScore: number, matchTime?: string) {
+    async deleteMatchTimelineItem(
+        matchId: number,
+        eventSource: string,
+        eventId: number,
+        updateScore: boolean = false
+    ) {
+        const match = await this.getMatchById(matchId);
+        if (match.status === 'CANCELLED') {
+            throw new Error('Cannot delete events for a cancelled match.');
+        }
+
+        const source = String(eventSource || '').toUpperCase() as TimelineEventSource;
+
+        await AppDataSource.transaction(async (transactionManager) => {
+            if (source === 'GOAL') {
+                const goalRepo = transactionManager.getRepository(Goal);
+                const goal = await goalRepo.findOne({
+                    where: { id: eventId, match: { id: matchId } }
+                });
+                if (!goal) {
+                    throw new Error(`Goal event #${eventId} not found for match #${matchId}.`);
+                }
+                if (updateScore) {
+                    const nextScores = applyGoalScoreDelta(match, Boolean(goal.isOwnGoal), -1);
+                    match.homeTeamScore = nextScores.homeTeamScore;
+                    match.awayTeamScore = nextScores.awayTeamScore;
+                    await transactionManager.getRepository(Match).save(match);
+                }
+                await goalRepo.remove(goal);
+                return;
+            }
+
+            if (source === 'SUBSTITUTION') {
+                const subRepo = transactionManager.getRepository(Substitution);
+                const sub = await subRepo.findOne({
+                    where: { id: eventId, match: { id: matchId } }
+                });
+                if (!sub) {
+                    throw new Error(`Substitution event #${eventId} not found for match #${matchId}.`);
+                }
+                await subRepo.remove(sub);
+                return;
+            }
+
+            if (
+                source === 'CARD' ||
+                source === 'CORNER' ||
+                source === 'FREEKICK' ||
+                source === 'ACTION' ||
+                source === 'STATE'
+            ) {
+                const eventRepo = transactionManager.getRepository(MatchEvent);
+                const baseEvent = await eventRepo.findOne({
+                    where: { id: eventId, match: { id: matchId } }
+                });
+                if (!baseEvent) {
+                    throw new Error(`Match event #${eventId} not found for match #${matchId}.`);
+                }
+                await eventRepo.remove(baseEvent);
+                return;
+            }
+
+            throw new Error(`Unsupported timeline event source "${eventSource}".`);
+        });
+
+        return await this.getMatchById(matchId);
+    }
+
+    async updateMatchScore(
+        matchId: number,
+        homeTeamScore: number,
+        awayTeamScore: number,
+        matchTime?: string,
+        logEvent: boolean = true
+    ) {
         const match = await this.getMatchById(matchId);
         const oldHome = match.homeTeamScore;
         const oldAway = match.awayTeamScore;
 
         const isHomeOpponent = !match.isHomeMatch;
-        const isAwayOpponent = match.isHomeMatch;
 
         let opponentScoreIncreased = false;
         let opponentScoreDecreased = false;
@@ -630,13 +828,13 @@ export class MatchService {
             if (awayTeamScore < oldAway) opponentScoreDecreased = true;
         }
 
-        match.homeTeamScore = homeTeamScore;
-        match.awayTeamScore = awayTeamScore;
+        match.homeTeamScore = Math.max(0, Math.floor(homeTeamScore));
+        match.awayTeamScore = Math.max(0, Math.floor(awayTeamScore));
 
         await AppDataSource.transaction(async (transactionManager) => {
             await transactionManager.getRepository(Match).save(match);
 
-            if (opponentScoreIncreased || opponentScoreDecreased) {
+            if (logEvent && (opponentScoreIncreased || opponentScoreDecreased)) {
                 const eventRepository = transactionManager.getRepository(MatchEvent);
                 const stateEventRepository = transactionManager.getRepository(MatchStateEvent);
 
@@ -663,10 +861,16 @@ export class MatchService {
 
     async updateHalfDuration(id: number, duration: number) {
         const match = await this.getMatchById(id);
-        if (match.started) {
-            throw new Error('Cannot change half duration after match kickoff.');
+        if (match.status === 'CANCELLED') {
+            throw new Error('Cannot change half duration for a cancelled match.');
         }
-        match.halfDuration = duration;
+        if (match.isLive) {
+            throw new Error('Cannot change half duration while match is live.');
+        }
+        if (!Number.isFinite(duration) || duration < 1 || duration > 120) {
+            throw new Error('Half duration must be between 1 and 120 minutes.');
+        }
+        match.halfDuration = Math.floor(duration);
         return await AppDataSource.getRepository(Match).save(match);
     }
 
@@ -734,9 +938,7 @@ export class MatchService {
 
     async recordCard(matchId: number, cardType: string, playerId: number | undefined, team: string, matchTime: string) {
         const match = await this.getMatchById(matchId);
-        if (!match.isLive) {
-            throw new Error('Cannot record card. Match is not live.');
-        }
+        assertMatchCanRecordDetails(match, 'card');
 
         await AppDataSource.transaction(async (transactionManager) => {
             const matchEventRepository = transactionManager.getRepository(MatchEvent);
@@ -770,9 +972,7 @@ export class MatchService {
 
     async recordCorner(matchId: number, team: string, matchTime: string, takerPlayerId?: number) {
         const match = await this.getMatchById(matchId);
-        if (!match.isLive) {
-            throw new Error('Cannot record corner. Match is not live.');
-        }
+        assertMatchCanRecordDetails(match, 'corner');
 
         await AppDataSource.transaction(async (transactionManager) => {
             const matchEventRepository = transactionManager.getRepository(MatchEvent);
@@ -812,9 +1012,7 @@ export class MatchService {
         }
 
         const match = await this.getMatchById(matchId);
-        if (!match.isLive) {
-            throw new Error('Cannot record match event. Match is not live.');
-        }
+        assertMatchCanRecordDetails(match, 'match event');
 
         await AppDataSource.transaction(async (transactionManager) => {
             const matchEventRepository = transactionManager.getRepository(MatchEvent);
@@ -848,9 +1046,7 @@ export class MatchService {
 
     async recordFreekick(matchId: number, team: string, matchTime: string, takerPlayerId?: number) {
         const match = await this.getMatchById(matchId);
-        if (!match.isLive) {
-            throw new Error('Cannot record freekick. Match is not live.');
-        }
+        assertMatchCanRecordDetails(match, 'freekick');
 
         await AppDataSource.transaction(async (transactionManager) => {
             const matchEventRepository = transactionManager.getRepository(MatchEvent);

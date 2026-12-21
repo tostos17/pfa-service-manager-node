@@ -80,6 +80,22 @@ router.post('/:id/start', authenticateJwt, async (req, res, next) => {
     }
 });
 
+router.post('/:id/finalize', authenticateJwt, async (req, res, next) => {
+    try {
+        const { homeTeamScore, awayTeamScore, halfDuration, homeTeamPenaltyScore, awayTeamPenaltyScore } = req.body || {};
+        const match = await matchService.finalizeOfflineMatch(parseInt(req.params.id, 10), {
+            homeTeamScore,
+            awayTeamScore,
+            halfDuration,
+            homeTeamPenaltyScore,
+            awayTeamPenaltyScore
+        });
+        return res.json(mapToResponseDto(match));
+    } catch (err) {
+        next(err);
+    }
+});
+
 router.post('/:id/end', authenticateJwt, async (req, res, next) => {
     try {
         const match = await matchService.endMatch(parseInt(req.params.id));
@@ -118,7 +134,9 @@ router.post('/:id/goals', authenticateJwt, async (req, res, next) => {
                 ? parseInt(String(rawAssistId), 10)
                 : NaN;
         const assistPlayerId = !isNaN(parsedAssistId) && parsedAssistId > 0 ? parsedAssistId : undefined;
-        await matchService.recordGoal(parseInt(req.params.id, 10), req.body, scorerPlayerId, assistPlayerId);
+        const rawUpdateScore = req.query.updateScore ?? req.body.updateScore;
+        const updateScore = rawUpdateScore === undefined ? true : rawUpdateScore === true || String(rawUpdateScore).toLowerCase() === 'true';
+        await matchService.recordGoal(parseInt(req.params.id, 10), req.body, scorerPlayerId, assistPlayerId, updateScore);
         return res.sendStatus(200);
     } catch (err) {
         next(err);
@@ -147,9 +165,9 @@ router.post('/:id/generic-events', authenticateJwt, async (req, res, next) => {
 
 router.post('/:id/penalty-shootout', authenticateJwt, async (req, res, next) => {
     try {
-        const homePenalties = parseInt(req.query.homePenalties as string);
-        const awayPenalties = parseInt(req.query.awayPenalties as string);
-        const match = await matchService.recordPenaltyScore(parseInt(req.params.id), homePenalties, awayPenalties);
+        const homePenalties = parseInt((req.query.homePenalties ?? req.body?.homePenalties) as string, 10);
+        const awayPenalties = parseInt((req.query.awayPenalties ?? req.body?.awayPenalties) as string, 10);
+        const match = await matchService.recordPenaltyScore(parseInt(req.params.id, 10), homePenalties, awayPenalties);
         return res.json(mapToResponseDto(match));
     } catch (err) {
         next(err);
@@ -192,6 +210,22 @@ router.get('/:id/timeline', async (req, res, next) => {
     try {
         const result = await matchService.getMatchTimeline(parseInt(req.params.id));
         return res.json(result);
+    } catch (err) {
+        next(err);
+    }
+});
+
+router.delete('/:id/timeline/:source/:eventId', authenticateJwt, async (req, res, next) => {
+    try {
+        const rawUpdateScore = req.query.updateScore ?? req.body?.updateScore;
+        const updateScore = rawUpdateScore === true || String(rawUpdateScore).toLowerCase() === 'true';
+        const match = await matchService.deleteMatchTimelineItem(
+            parseInt(req.params.id, 10),
+            req.params.source,
+            parseInt(req.params.eventId, 10),
+            updateScore
+        );
+        return res.json(mapToResponseDto(match));
     } catch (err) {
         next(err);
     }
@@ -308,12 +342,14 @@ router.post('/:id/start-second-half', authenticateJwt, async (req, res, next) =>
 
 router.put('/:id/score', authenticateJwt, async (req, res, next) => {
     try {
-        const { homeTeamScore, awayTeamScore, matchTime } = req.body;
+        const { homeTeamScore, awayTeamScore, matchTime, logEvent } = req.body;
+        const shouldLogEvent = logEvent === undefined ? true : logEvent === true || String(logEvent).toLowerCase() === 'true';
         const match = await matchService.updateMatchScore(
             parseInt(req.params.id), 
             parseInt(homeTeamScore), 
             parseInt(awayTeamScore),
-            matchTime
+            matchTime,
+            shouldLogEvent
         );
         return res.json(mapToResponseDto(match));
     } catch (err) {

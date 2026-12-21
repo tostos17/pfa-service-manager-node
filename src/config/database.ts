@@ -25,6 +25,9 @@ import { AttendanceEvent } from '../model/AttendanceEvent';
 import { PlayerAttendanceLine } from '../model/PlayerAttendanceLine';
 import { AcademyExpense } from '../model/AcademyExpense';
 import { InformationHub } from '../model/InformationHub';
+import { CarouselSlide } from '../model/CarouselSlide';
+import { AnalyticsDailyVisitor } from '../model/AnalyticsDailyVisitor';
+import { AnalyticsDailyMetric } from '../model/AnalyticsDailyMetric';
 import { Match } from '../model/Match';
 import { MatchEvent } from '../model/MatchEvent';
 import { MatchStateEvent } from '../model/MatchStateEvent';
@@ -47,7 +50,8 @@ import { DataSourceOptions } from 'typeorm';
 const entities = [
     Role, User, Parent, Coach, Director, Admin, Player, PlayerProfile, Category, Account,
     Session, Term, Invoice, Payment, PaymentAllocation, InvoicePayment,
-    AttendanceEvent, PlayerAttendanceLine, AcademyExpense, InformationHub,
+    AttendanceEvent, PlayerAttendanceLine, AcademyExpense, InformationHub, CarouselSlide,
+    AnalyticsDailyVisitor, AnalyticsDailyMetric,
     Match, MatchEvent, MatchStateEvent, FreekickEvent, CardEvent, CornerEvent, MatchActionEvent,
     Goal, Substitution, MatchPhoto, MatchVideo, TrainingSession, TrainingAttendance,
     ParentOnboardingToken, Centre, PlayerAssessment

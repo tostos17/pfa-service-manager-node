@@ -15,6 +15,7 @@ import { financialAuditService } from './FinancialAuditService';
 import { appCache, CACHE_KEYS } from '../config/cache';
 import { isCrossCentreRole, getJwtSecret, AuthenticatedUser } from '../middleware/auth';
 import { sessionService } from './SessionService';
+import { analyticsService } from './AnalyticsService';
 import bcrypt from 'bcryptjs';
 import jwt from 'jsonwebtoken';
 import { randomUUID } from 'crypto';
@@ -124,6 +125,9 @@ export class AuthService {
             centreId,
             centreName
         });
+
+        // Fire-and-forget login analytics tracking
+        analyticsService.recordLogin(Number(user.id), roleNames).catch(() => {});
 
         return {
             token,

@@ -1,4 +1,9 @@
-import { computeActivePitchSquad, formatActionEventDescription } from '../MatchService';
+import {
+    computeActivePitchSquad,
+    formatActionEventDescription,
+    assertMatchCanRecordDetails,
+    applyGoalScoreDelta
+} from '../MatchService';
 import { MatchActionType } from '../../model/MatchActionEvent';
 import { Player } from '../../model/Player';
 import { Substitution } from '../../model/Substitution';
@@ -76,5 +81,48 @@ describe('MatchService active pitch squad & action event helpers', () => {
         expect(formatActionEventDescription(MatchActionType.SAVE, 'AWAY', null)).toBe(
             'Save for Opponent'
         );
+    });
+});
+
+describe('MatchService post-match entry helpers', () => {
+    it('allows recording details for live and concluded matches', () => {
+        expect(() =>
+            assertMatchCanRecordDetails({ status: 'FIRST_HALF', isLive: true, ended: false }, 'goal')
+        ).not.toThrow();
+        expect(() =>
+            assertMatchCanRecordDetails({ status: 'COMPLETED', isLive: false, ended: true }, 'goal')
+        ).not.toThrow();
+    });
+
+    it('rejects recording details for cancelled or unstarted scheduled matches', () => {
+        expect(() =>
+            assertMatchCanRecordDetails({ status: 'CANCELLED', isLive: false, ended: true }, 'goal')
+        ).toThrow(/cancelled/i);
+        expect(() =>
+            assertMatchCanRecordDetails({ status: 'SCHEDULED', isLive: false, ended: false }, 'goal')
+        ).toThrow(/live or mark it as completed/i);
+    });
+
+    it('calculates score deltas correctly for home/away and own goals', () => {
+        // Home match, PFA goal scored
+        expect(applyGoalScoreDelta({ isHomeMatch: true, homeTeamScore: 1, awayTeamScore: 0 }, false, 1)).toEqual({
+            homeTeamScore: 2,
+            awayTeamScore: 0
+        });
+        // Home match, PFA own goal
+        expect(applyGoalScoreDelta({ isHomeMatch: true, homeTeamScore: 1, awayTeamScore: 0 }, true, 1)).toEqual({
+            homeTeamScore: 1,
+            awayTeamScore: 1
+        });
+        // Away match, PFA goal scored
+        expect(applyGoalScoreDelta({ isHomeMatch: false, homeTeamScore: 2, awayTeamScore: 1 }, false, 1)).toEqual({
+            homeTeamScore: 2,
+            awayTeamScore: 2
+        });
+        // Away match, PFA own goal reverted (clamped >= 0)
+        expect(applyGoalScoreDelta({ isHomeMatch: false, homeTeamScore: 0, awayTeamScore: 1 }, true, -1)).toEqual({
+            homeTeamScore: 0,
+            awayTeamScore: 1
+        });
     });
 });

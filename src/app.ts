@@ -13,6 +13,8 @@ import matchRouter from './controller/MatchController';
 import attendanceRouter from './controller/AttendanceController';
 import playerDataRouter from './controller/PlayerDataController';
 import infoHubRouter from './controller/InformationHubController';
+import carouselRouter from './controller/CarouselController';
+import analyticsRouter from './controller/AnalyticsController';
 import categoryRouter from './controller/CategoryController';
 import trainingRouter from './controller/TrainingController';
 import portalRouter from './controller/PortalController';
@@ -61,6 +63,8 @@ app.use('/api/v1/centres', centreRouter);
 app.use('/api/v1/assessments', assessmentRouter);
 app.use('/api/v1/rankings', rankingsRouter);
 app.use('/api/v1', infoHubRouter);
+app.use('/api/v1', carouselRouter);
+app.use('/api/v1', analyticsRouter);
 
 // Global Error Handler
 app.use(errorHandler);

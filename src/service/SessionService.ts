@@ -120,6 +120,11 @@ export class SessionService {
         this.sessions.clear();
     }
 
+    getActiveSessionCount(now: number = Date.now()): number {
+        this.pruneExpiredSessions(now);
+        return this.sessions.size;
+    }
+
     private startCleanupTimer(): void {
         const intervalMs = Math.min(60 * 1000, Math.max(1000, this.inactivityTimeoutMs));
         this.cleanupTimer = setInterval(() => {
