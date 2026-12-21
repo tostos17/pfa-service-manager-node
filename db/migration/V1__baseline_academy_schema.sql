@@ -330,7 +330,7 @@ CREATE TABLE events_corner (
     taker_id BIGINT REFERENCES players(id) ON DELETE SET NULL
 );
 
--- Supports match attacking/defensive actions: MISSED_PENALTY, MISSED_CHANCE, SHOT_ON_TARGET, SAVE
+-- Supports match attacking/chance actions: MISSED_PENALTY, MISSED_CHANCE, SHOT_ON_TARGET
 CREATE TABLE events_action (
     id          BIGINT PRIMARY KEY REFERENCES match_events(id) ON DELETE CASCADE,
     action_type VARCHAR(50) NOT NULL,

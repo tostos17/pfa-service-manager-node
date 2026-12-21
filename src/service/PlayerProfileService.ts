@@ -18,7 +18,7 @@ export class PlayerProfileService {
 
         let profile = await profileRepository.findOne({
             where: { player: { playerId } },
-            relations: ['player', 'player.centre', 'player.parent', 'category']
+            relations: ['player', 'player.centre', 'player.parent', 'player.account', 'category']
         });
 
         if (!profile) {
@@ -42,7 +42,7 @@ export class PlayerProfileService {
         const profileRepository = AppDataSource.getRepository(PlayerProfile);
         const profile = await profileRepository.findOne({
             where: { player: { playerId } },
-            relations: ['player', 'player.parent', 'player.centre', 'category']
+            relations: ['player', 'player.parent', 'player.centre', 'player.account', 'category']
         });
 
         if (!profile) {
@@ -148,6 +148,7 @@ export class PlayerProfileService {
             .leftJoinAndSelect('profile.player', 'player')
             .leftJoinAndSelect('player.parent', 'parent')
             .leftJoinAndSelect('player.centre', 'centre')
+            .leftJoinAndSelect('player.account', 'account')
             .leftJoinAndSelect('profile.category', 'category');
 
         if (centreId !== undefined && !isNaN(centreId)) {
@@ -254,6 +255,8 @@ export class PlayerProfileService {
             centreId: player.centre ? Number(player.centre.id) : null,
             centreCode: player.centre ? player.centre.code : null,
             centreName: player.centre ? player.centre.name : null,
+            discounted: Boolean(player.account?.discounted),
+            percentDiscount: Number(player.account?.percentDiscount || 0),
             id: Number(player.id),
             status: player.status || 'ACTIVE'
         };

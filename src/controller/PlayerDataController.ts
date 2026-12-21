@@ -48,6 +48,21 @@ router.put('/:id/centre', authenticateJwt, requireRoles(['ADMIN', 'DIRECTOR']), 
     }
 });
 
+router.put('/:id/discount', authenticateJwt, requireRoles(['ADMIN', 'DIRECTOR']), async (req, res, next) => {
+    try {
+        const id = parseInt(req.params.id, 10);
+        const { discounted, percentDiscount, applyToActiveTermInvoice } = req.body;
+        const result = await playerDataService.updatePlayerDiscount(id, {
+            discounted,
+            percentDiscount,
+            applyToActiveTermInvoice
+        });
+        return res.json({ success: true, body: result, message: 'Player discount updated successfully' });
+    } catch (err) {
+        next(err);
+    }
+});
+
 router.put('/:id/status', authenticateJwt, requireRoles(['ADMIN']), async (req, res, next) => {
     try {
         const id = parseInt(req.params.id);
