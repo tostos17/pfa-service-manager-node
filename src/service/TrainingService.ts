@@ -7,9 +7,13 @@ import { centreService } from './CentreService';
 import { AppError } from '../error/AppError';
 
 export class TrainingService {
-    isSessionEnded(session: { status: string; date?: string | Date; endTime?: string }): boolean {
+    isSessionEnded(
+        session: { status?: string; date?: string | Date; endTime?: string },
+        now: Date = new Date()
+    ): boolean {
         if (!session) return false;
-        if (session.status === 'COMPLETED' || session.status === 'CANCELLED') {
+        const normalizedStatus = String(session.status || '').trim().toUpperCase();
+        if (normalizedStatus === 'COMPLETED' || normalizedStatus === 'CANCELLED') {
             return true;
         }
         if (session.date && session.endTime) {
@@ -19,7 +23,7 @@ export class TrainingService {
                     : new Date(session.date).toISOString().substring(0, 10);
                 const timeStr = session.endTime.length === 5 ? `${session.endTime}:00` : session.endTime;
                 const endDateTime = new Date(`${dateStr}T${timeStr}`);
-                if (!isNaN(endDateTime.getTime()) && endDateTime.getTime() <= Date.now()) {
+                if (!isNaN(endDateTime.getTime()) && endDateTime.getTime() <= now.getTime()) {
                     return true;
                 }
             } catch (e) {

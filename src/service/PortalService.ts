@@ -8,7 +8,25 @@ import { Payment } from '../model/Payment';
 import { TrainingAttendance } from '../model/TrainingAttendance';
 import { PlayerAssessment } from '../model/PlayerAssessment';
 import { getPerformanceBand } from './AssessmentService';
+import { trainingService } from './TrainingService';
 import { AppError } from '../error/AppError';
+
+const getLocalDateString = (date: Date = new Date()): string => {
+    const year = date.getFullYear();
+    const month = String(date.getMonth() + 1).padStart(2, '0');
+    const day = String(date.getDate()).padStart(2, '0');
+    return `${year}-${month}-${day}`;
+};
+
+export const filterUpcomingTrainingSessions = <T extends { status?: string; date?: string | Date; endTime?: string }>(
+    sessions: T[],
+    now: Date = new Date(),
+    limit: number = 5
+): T[] => {
+    return sessions
+        .filter((session) => !trainingService.isSessionEnded(session, now))
+        .slice(0, limit);
+};
 
 export class PortalService {
     private mapAssessmentForPortal(record: PlayerAssessment) {
@@ -51,11 +69,45 @@ export class PortalService {
         };
     }
 
+    private async getUpcomingTrainingsForCentre(
+        centreId: number | null,
+        limit: number = 5,
+        now: Date = new Date()
+    ) {
+        const trainingRepository = AppDataSource.getRepository(TrainingSession);
+        const todayStr = getLocalDateString(now);
+
+        const trainingQb = trainingRepository
+            .createQueryBuilder('ts')
+            .leftJoinAndSelect('ts.centre', 'centre')
+            .where("UPPER(COALESCE(ts.status, 'SCHEDULED')) NOT IN (:...excludedStatuses)", {
+                excludedStatuses: ['COMPLETED', 'CANCELLED']
+            })
+            .andWhere('ts.date >= :today', { today: todayStr })
+            .orderBy('ts.date', 'ASC')
+            .addOrderBy('ts.startTime', 'ASC')
+            .addOrderBy('ts.id', 'ASC');
+
+        if (centreId !== null && centreId !== undefined) {
+            trainingQb.andWhere("(ts.scope = 'ALL_CENTRES' OR centre.id = :centreId)", {
+                centreId: Number(centreId)
+            });
+        }
+
+        const candidateTrainings = await trainingQb.getMany();
+        const upcomingTrainings = filterUpcomingTrainingSessions(candidateTrainings, now, limit);
+
+        return upcomingTrainings.map((t) => ({
+            ...t,
+            centreId: t.centre ? Number(t.centre.id) : null,
+            centreName: t.centre ? t.centre.name : null
+        }));
+    }
+
     // 1. Get Player Dashboard Data
     async getPlayerDashboard(userId: number) {
         const playerRepository = AppDataSource.getRepository(Player);
         const matchRepository = AppDataSource.getRepository(Match);
-        const trainingRepository = AppDataSource.getRepository(TrainingSession);
 
         const player = await playerRepository.findOne({
             where: { id: userId },
@@ -67,22 +119,9 @@ export class PortalService {
         }
 
         // Fetch upcoming training sessions for player's centre or ALL_CENTRES special sessions
-        const trainingQb = trainingRepository
-            .createQueryBuilder('ts')
-            .leftJoinAndSelect('ts.centre', 'centre')
-            .orderBy('ts.date', 'ASC')
-            .addOrderBy('ts.startTime', 'ASC')
-            .take(5);
-
-        if (player.centre) {
-            trainingQb.where("ts.scope = 'ALL_CENTRES' OR centre.id = :centreId", { centreId: Number(player.centre.id) });
-        }
-        const rawTrainings = await trainingQb.getMany();
-        const upcomingTrainings = rawTrainings.map((t) => ({
-            ...t,
-            centreId: t.centre ? Number(t.centre.id) : null,
-            centreName: t.centre ? t.centre.name : null
-        }));
+        const upcomingTrainings = await this.getUpcomingTrainingsForCentre(
+            player.centre ? Number(player.centre.id) : null
+        );
 
         // Fetch matches in player's category, or all matches if category is null
         const categoryId = player.playerProfile?.category?.id;
@@ -309,7 +348,6 @@ export class PortalService {
     async getParentChildDetails(parentUserId: number, childId: number) {
         const playerRepository = AppDataSource.getRepository(Player);
         const matchRepository = AppDataSource.getRepository(Match);
-        const trainingRepository = AppDataSource.getRepository(TrainingSession);
 
         // Verify the child belongs to this parent
         const child = await playerRepository.findOne({
@@ -322,22 +360,9 @@ export class PortalService {
         }
 
         // Fetch upcoming training sessions for child's centre or ALL_CENTRES special sessions
-        const childTrainingQb = trainingRepository
-            .createQueryBuilder('ts')
-            .leftJoinAndSelect('ts.centre', 'centre')
-            .orderBy('ts.date', 'ASC')
-            .addOrderBy('ts.startTime', 'ASC')
-            .take(5);
-
-        if (child.centre) {
-            childTrainingQb.where("ts.scope = 'ALL_CENTRES' OR centre.id = :centreId", { centreId: Number(child.centre.id) });
-        }
-        const rawChildTrainings = await childTrainingQb.getMany();
-        const upcomingTrainings = rawChildTrainings.map((t) => ({
-            ...t,
-            centreId: t.centre ? Number(t.centre.id) : null,
-            centreName: t.centre ? t.centre.name : null
-        }));
+        const upcomingTrainings = await this.getUpcomingTrainingsForCentre(
+            child.centre ? Number(child.centre.id) : null
+        );
 
         // Fetch matches in child's category
         const categoryId = child.playerProfile?.category?.id;
