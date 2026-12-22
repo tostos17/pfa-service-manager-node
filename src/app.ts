@@ -24,7 +24,9 @@ import centreRouter from './controller/CentreController';
 import assessmentRouter from './controller/AssessmentController';
 import rankingsRouter from './controller/RankingsController';
 import physicalMetricRouter from './controller/PhysicalMetricController';
+import testimonialRouter from './controller/TestimonialController';
 import { physicalMetricService } from './service/PhysicalMetricService';
+import { testimonialService } from './service/TestimonialService';
 import { errorHandler } from './middleware/errorHandler';
 
 dotenv.config();
@@ -67,6 +69,7 @@ app.use('/api/v1/rankings', rankingsRouter);
 app.use('/api/v1/physical-metrics', physicalMetricRouter);
 app.use('/api/v1', infoHubRouter);
 app.use('/api/v1', carouselRouter);
+app.use('/api/v1', testimonialRouter);
 app.use('/api/v1', analyticsRouter);
 
 // Global Error Handler
@@ -80,6 +83,11 @@ AppDataSource.initialize()
             await physicalMetricService.ensureTableExists();
         } catch (err) {
             console.error('Warning: failed to ensure player_physical_records table on startup:', err);
+        }
+        try {
+            await testimonialService.ensureTableExists();
+        } catch (err) {
+            console.error('Warning: failed to ensure parent_testimonials table on startup:', err);
         }
         app.listen(PORT, () => {
             console.log(`Node.js pfa-service-manager running on port ${PORT}`);
