@@ -4,6 +4,7 @@ import { Match } from '../../model/Match';
 import { TrainingSession } from '../../model/TrainingSession';
 import { TrainingAttendance } from '../../model/TrainingAttendance';
 import { PlayerAssessment } from '../../model/PlayerAssessment';
+import { PlayerPhysicalRecord } from '../../model/PlayerPhysicalRecord';
 import { PortalService, filterUpcomingTrainingSessions } from '../PortalService';
 
 describe('PortalService upcoming training sessions filtering', () => {
@@ -84,6 +85,9 @@ describe('PortalService upcoming training sessions filtering', () => {
             if (entity === PlayerAssessment) {
                 return { find: jest.fn().mockResolvedValue([]) } as any;
             }
+            if (entity === PlayerPhysicalRecord) {
+                return { find: jest.fn().mockResolvedValue([]) } as any;
+            }
             throw new Error(`Unexpected repository: ${entity}`);
         });
 
@@ -97,5 +101,6 @@ describe('PortalService upcoming training sessions filtering', () => {
         expect(trainingQb.andWhere).toHaveBeenCalledWith("(ts.scope = 'ALL_CENTRES' OR centre.id = :centreId)", { centreId: 1 });
         expect(details.upcomingTrainings).toHaveLength(1);
         expect(details.upcomingTrainings[0].id).toBe(11);
+        expect(details.physicalDevelopment.totalRecords).toBe(0);
     });
 });

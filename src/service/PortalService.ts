@@ -8,6 +8,7 @@ import { Payment } from '../model/Payment';
 import { TrainingAttendance } from '../model/TrainingAttendance';
 import { PlayerAssessment } from '../model/PlayerAssessment';
 import { getPerformanceBand } from './AssessmentService';
+import { physicalMetricService } from './PhysicalMetricService';
 import { trainingService } from './TrainingService';
 import { AppError } from '../error/AppError';
 
@@ -153,6 +154,9 @@ export class PortalService {
         });
         const assessments = rawAssessments.map((a) => this.mapAssessmentForPortal(a));
 
+        // Fetch player's periodic physical development history (weight, height, speed)
+        const physicalDevelopment = await physicalMetricService.getDevelopmentSummaryForPlayerId(userId);
+
         return {
             player: {
                 id: player.id,
@@ -181,7 +185,8 @@ export class PortalService {
             missedTrainingsCount,
             upcomingTrainings,
             upcomingMatches,
-            assessments
+            assessments,
+            physicalDevelopment
         };
     }
 
@@ -394,6 +399,9 @@ export class PortalService {
         });
         const assessments = rawChildAssessments.map((a) => this.mapAssessmentForPortal(a));
 
+        // Fetch this child's periodic physical development history (weight, height, speed)
+        const physicalDevelopment = await physicalMetricService.getDevelopmentSummaryForPlayerId(childId);
+
         return {
             child: {
                 id: child.id,
@@ -423,7 +431,8 @@ export class PortalService {
             missedTrainingsCount,
             upcomingTrainings,
             upcomingMatches,
-            assessments
+            assessments,
+            physicalDevelopment
         };
     }
 }

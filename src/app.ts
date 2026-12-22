@@ -23,6 +23,8 @@ import parentOnboardingRouter from './controller/ParentOnboardingController';
 import centreRouter from './controller/CentreController';
 import assessmentRouter from './controller/AssessmentController';
 import rankingsRouter from './controller/RankingsController';
+import physicalMetricRouter from './controller/PhysicalMetricController';
+import { physicalMetricService } from './service/PhysicalMetricService';
 import { errorHandler } from './middleware/errorHandler';
 
 dotenv.config();
@@ -62,6 +64,7 @@ app.use('/api/v1/onboarding', parentOnboardingRouter);
 app.use('/api/v1/centres', centreRouter);
 app.use('/api/v1/assessments', assessmentRouter);
 app.use('/api/v1/rankings', rankingsRouter);
+app.use('/api/v1/physical-metrics', physicalMetricRouter);
 app.use('/api/v1', infoHubRouter);
 app.use('/api/v1', carouselRouter);
 app.use('/api/v1', analyticsRouter);
@@ -71,8 +74,13 @@ app.use(errorHandler);
 
 // Database initialization & server bootup
 AppDataSource.initialize()
-    .then(() => {
+    .then(async () => {
         console.log('PostgreSQL database connection initialized successfully.');
+        try {
+            await physicalMetricService.ensureTableExists();
+        } catch (err) {
+            console.error('Warning: failed to ensure player_physical_records table on startup:', err);
+        }
         app.listen(PORT, () => {
             console.log(`Node.js pfa-service-manager running on port ${PORT}`);
         });
