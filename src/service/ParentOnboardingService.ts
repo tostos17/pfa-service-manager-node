@@ -109,10 +109,16 @@ export class ParentOnboardingService {
             throw new AppError('Username is already taken', 409, 'Conflict');
         }
 
-        // Validate email uniqueness
-        const existingEmail = await parentRepository.findOne({ where: { email: request.email } });
-        if (existingEmail) {
-            throw new AppError('An account with this email already exists', 409, 'Conflict');
+        // Validate email uniqueness only when provided
+        const normalizedEmail =
+            request.email !== undefined && request.email !== null && String(request.email).trim() !== ''
+                ? String(request.email).trim()
+                : null;
+        if (normalizedEmail) {
+            const existingEmail = await parentRepository.findOne({ where: { email: normalizedEmail } });
+            if (existingEmail) {
+                throw new AppError('An account with this email already exists', 409, 'Conflict');
+            }
         }
 
         const parentRole = await roleRepository.findOne({ where: { name: 'ROLE_PARENT' } });
@@ -136,7 +142,7 @@ export class ParentOnboardingService {
             firstName: request.firstName,
             lastName: request.lastName,
             phone: phone.trim(),        // Use the phone from the verified token context
-            email: request.email,
+            email: normalizedEmail,
             address: request.address,
             relationship: request.relationship || null,
             occupation: request.occupation || null,
@@ -178,7 +184,7 @@ export class ParentOnboardingService {
                 lastName: parent.lastName,
                 relationship: parent.relationship || '',
                 phone: parent.phone,
-                email: parent.email,
+                email: parent.email || '',
                 address: parent.address,
                 occupation: parent.occupation || '',
                 username: parent.user?.username || '',

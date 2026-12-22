@@ -406,13 +406,28 @@ export class AuthService {
         return { message: 'Director registered successfully', token, username: savedUser.username, employeeId, director };
     }
 
+    private normalizeOptionalEmail(email?: string | null): string | null {
+        if (email === undefined || email === null) return null;
+        const trimmed = String(email).trim();
+        return trimmed ? trimmed : null;
+    }
+
     async registerParent(request: any) {
         const userRepository = AppDataSource.getRepository(User);
         const roleRepository = AppDataSource.getRepository(Role);
+        const parentRepository = AppDataSource.getRepository(Parent);
 
         const existingUser = await userRepository.findOne({ where: { username: request.username } });
         if (existingUser) {
-            throw new Error('Username is already taken');
+            throw new AppError('Username is already taken', 409, 'Conflict');
+        }
+
+        const normalizedEmail = this.normalizeOptionalEmail(request.email);
+        if (normalizedEmail) {
+            const existingEmail = await parentRepository.findOne({ where: { email: normalizedEmail } });
+            if (existingEmail) {
+                throw new AppError('An account with this email already exists', 409, 'Conflict');
+            }
         }
 
         const parentRole = await roleRepository.findOne({ where: { name: 'ROLE_PARENT' } });
@@ -433,19 +448,19 @@ export class AuthService {
         });
         const savedUser = await userRepository.save(user);
 
-        const parent = AppDataSource.getRepository(Parent).create({
+        const parent = parentRepository.create({
             id: Number(savedUser.id),
             title: request.title,
             firstName: request.firstName,
             lastName: request.lastName,
             phone: request.phone,
-            email: request.email,
+            email: normalizedEmail,
             address: request.address,
             relationship: request.relationship || null,
             occupation: request.occupation || null,
             user: savedUser
         });
-        await AppDataSource.getRepository(Parent).save(parent);
+        await parentRepository.save(parent);
 
         return { message: `Create user ${user.username} successfully` };
     }
@@ -456,7 +471,7 @@ export class AuthService {
 
         const parent = await parentRepository.findOne({ where: { id }, relations: ['user'] });
         if (!parent) {
-            throw new Error(`Parent profile not found for ID: ${id}`);
+            throw new AppError(`Parent profile not found for ID: ${id}`, 404, 'Not Found');
         }
 
         const user = parent.user;
@@ -464,17 +479,19 @@ export class AuthService {
         if (user.username !== request.username) {
             const existingUsername = await userRepository.findOne({ where: { username: request.username } });
             if (existingUsername) {
-                throw new Error('Username is already taken');
+                throw new AppError('Username is already taken', 409, 'Conflict');
             }
             user.username = request.username;
         }
 
-        if (parent.email.toLowerCase() !== request.email.toLowerCase()) {
+        const normalizedEmail = this.normalizeOptionalEmail(request.email);
+        const currentEmail = this.normalizeOptionalEmail(parent.email);
+        if (normalizedEmail && (currentEmail || '').toLowerCase() !== normalizedEmail.toLowerCase()) {
             const existingEmail = await parentRepository.findOne({
-                where: { email: request.email }
+                where: { email: normalizedEmail }
             });
-            if (existingEmail && existingEmail.id !== id) {
-                throw new Error('Email is already taken by another profile');
+            if (existingEmail && Number(existingEmail.id) !== Number(id)) {
+                throw new AppError('Email is already taken by another profile', 409, 'Conflict');
             }
         }
 
@@ -482,7 +499,7 @@ export class AuthService {
         parent.firstName = request.firstName;
         parent.lastName = request.lastName;
         parent.phone = request.phone;
-        parent.email = request.email;
+        parent.email = normalizedEmail;
         parent.address = request.address;
         if (request.relationship !== undefined) parent.relationship = request.relationship;
         if (request.occupation !== undefined) parent.occupation = request.occupation;

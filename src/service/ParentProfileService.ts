@@ -31,7 +31,7 @@ export class ParentProfileService {
 
         if (search && search.trim() !== '') {
             queryBuilder.where(
-                'LOWER(parent.firstName) LIKE :search OR LOWER(parent.lastName) LIKE :search OR LOWER(parent.email) LIKE :search',
+                "LOWER(parent.firstName) LIKE :search OR LOWER(parent.lastName) LIKE :search OR LOWER(COALESCE(parent.email, '')) LIKE :search",
                 { search: `%${search.toLowerCase()}%` }
             );
         }
@@ -148,7 +148,7 @@ export class ParentProfileService {
             firstName: parent.firstName,
             lastName: parent.lastName,
             phone: parent.phone,
-            email: parent.email,
+            email: parent.email || null,
             address: parent.address,
             relationship: parent.relationship || null,
             occupation: parent.occupation || null,

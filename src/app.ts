@@ -89,6 +89,11 @@ AppDataSource.initialize()
         } catch (err) {
             console.error('Warning: failed to ensure parent_testimonials table on startup:', err);
         }
+        try {
+            await AppDataSource.query('ALTER TABLE parents ALTER COLUMN email DROP NOT NULL');
+        } catch (err) {
+            console.error('Warning: failed to ensure nullable parents.email column on startup:', err);
+        }
         app.listen(PORT, () => {
             console.log(`Node.js pfa-service-manager running on port ${PORT}`);
         });

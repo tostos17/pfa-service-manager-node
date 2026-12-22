@@ -123,6 +123,15 @@ router.put('/parent/:id', authenticateJwt, async (req, res, next) => {
     }
 });
 
+router.put('/parents/:id', authenticateJwt, async (req, res, next) => {
+    try {
+        const result = await authService.updateParent(parseInt(req.params.id), req.body);
+        return res.json({ success: true, message: result.message });
+    } catch (err) {
+        next(err);
+    }
+});
+
 router.post('/force-change-password', authenticateJwt, async (req: any, res, next) => {
     try {
         const userId = req.user.id;

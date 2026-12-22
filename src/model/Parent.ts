@@ -18,8 +18,8 @@ export class Parent {
     @Column({ length: 20, nullable: false })
     phone!: string;
 
-    @Column({ length: 100, unique: true, nullable: false })
-    email!: string;
+    @Column({ length: 100, unique: true, nullable: true })
+    email?: string | null;
 
     @Column({ type: 'text', nullable: false })
     address!: string;
