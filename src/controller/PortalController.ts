@@ -1,6 +1,5 @@
 import { Router } from 'express';
 import { portalService } from '../service/PortalService';
-import { authService } from '../service/AuthService';
 import { authenticateJwt, requireRoles } from '../middleware/auth';
 import multer from 'multer';
 
@@ -42,7 +41,7 @@ router.get('/parent/child/:id', authenticateJwt, requireRoles(['PARENT']), async
 });
 
 // 4. Parent Register Child/Ward Endpoint
-// Reuses the existing registerPlayer service; parentId is injected from the authenticated parent's JWT.
+// Registers the child linked to the authenticated parent and automatically generates a child consent form.
 router.post(
     '/parent/register-child',
     authenticateJwt,
@@ -51,16 +50,28 @@ router.post(
     async (req: any, res, next) => {
         try {
             const parentUserId = req.user.id;
-            // Inject the authenticated parent's ID so the child is always linked correctly
-            const body = { ...req.body, parentId: String(parentUserId) };
             const file = req.file;
-            const result = await authService.registerPlayer(
-                body,
-                file ? file.buffer : undefined,
-                file ? file.originalname : undefined,
-                file ? file.mimetype : undefined
+            const result = await portalService.registerChildByParent(
+                parentUserId,
+                req.body,
+                file
+                    ? {
+                          buffer: file.buffer,
+                          originalname: file.originalname,
+                          mimetype: file.mimetype
+                      }
+                    : undefined
             );
-            return res.status(201).json({ success: true, message: result.message });
+            return res.status(201).json({
+                success: true,
+                message: result.message,
+                body: {
+                    id: result.id,
+                    playerId: result.playerId,
+                    consentFormId: result.consentFormId,
+                    consentFormReference: result.consentFormReference
+                }
+            });
         } catch (err) {
             next(err);
         }

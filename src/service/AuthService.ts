@@ -298,7 +298,15 @@ export class AuthService {
         await financialAuditService.generateTuitionInvoiceForPlayer(savedAccount, assignedCentre);
         appCache.del(CACHE_KEYS.LEDGER_SUMMARY);
 
-        return { message: `User ${user.username} successfully registered` };
+        return {
+            message: `User ${user.username} successfully registered`,
+            player: {
+                id: Number(savedPlayer.id),
+                playerId: savedPlayer.playerId,
+                parentId: linkedParent ? Number(linkedParent.id) : null,
+                centreId: Number(assignedCentre.id)
+            }
+        };
     }
 
     private validateHealthEntries(healthy: any, healthConcernDescription: any) {

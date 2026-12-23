@@ -161,41 +161,6 @@ export class ParentOnboardingService {
     }
 
     /**
-     * DIRECTOR ACTION: Retrieve all parent data formatted for the printable consent form.
-     */
-    async getConsentFormData(parentId: number) {
-        const parentRepository = AppDataSource.getRepository(Parent);
-
-        const parent = await parentRepository.findOne({
-            where: { id: parentId },
-            relations: ['user']
-        });
-
-        if (!parent) {
-            throw new AppError(`Parent profile not found for ID: ${parentId}`, 404, 'Not Found');
-        }
-
-        const consentStatement = `I consent to my child taking part in the sport development training. My child and I agree to adhere to the code of conduct as set out by the management and also understand that injuries might occur during training and matches. A photographer/video operator may be present to take images which the sport development may use globally for promotional purposes. I give permission for my child to be photographed/filmed. (Yes / No)`;
-
-        return {
-            formData: {
-                title: parent.title || '',
-                firstName: parent.firstName,
-                lastName: parent.lastName,
-                relationship: parent.relationship || '',
-                phone: parent.phone,
-                email: parent.email || '',
-                address: parent.address,
-                occupation: parent.occupation || '',
-                username: parent.user?.username || '',
-                registrationDate: parent.registrationDate
-            },
-            consentStatement,
-            generatedAt: new Date().toISOString()
-        };
-    }
-
-    /**
      * Verify a parent onboarding verification JWT (used by the /register endpoint).
      * Returns decoded { tokenId, phone } or throws.
      */

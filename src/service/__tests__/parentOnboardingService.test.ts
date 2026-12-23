@@ -125,28 +125,4 @@ describe('ParentOnboardingService optional email support', () => {
         });
         expect(userRepo.save).not.toHaveBeenCalled();
     });
-
-    test('returns empty string for email in consent form data when parent email is null', async () => {
-        const parentRepo = {
-            findOne: jest.fn().mockResolvedValue({
-                id: 201,
-                title: 'Mrs',
-                firstName: 'Ngozi',
-                lastName: 'Eze',
-                relationship: 'Mother',
-                phone: '+2348012345678',
-                email: null,
-                address: '45 Lekki Phase 1, Lagos',
-                occupation: 'Doctor',
-                registrationDate: new Date('2026-12-23T00:00:00.000Z'),
-                user: { username: 'ngozi.eze' }
-            })
-        };
-        jest.spyOn(AppDataSource, 'getRepository').mockReturnValue(parentRepo as any);
-
-        const service = new ParentOnboardingService();
-        const consent = await service.getConsentFormData(201);
-
-        expect(consent.formData.email).toBe('');
-    });
 });

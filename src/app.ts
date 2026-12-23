@@ -25,8 +25,10 @@ import assessmentRouter from './controller/AssessmentController';
 import rankingsRouter from './controller/RankingsController';
 import physicalMetricRouter from './controller/PhysicalMetricController';
 import testimonialRouter from './controller/TestimonialController';
+import consentFormRouter from './controller/ConsentFormController';
 import { physicalMetricService } from './service/PhysicalMetricService';
 import { testimonialService } from './service/TestimonialService';
+import { consentFormService } from './service/ConsentFormService';
 import { errorHandler } from './middleware/errorHandler';
 
 dotenv.config();
@@ -63,6 +65,7 @@ app.use('/api/v1/trainings', trainingRouter);
 app.use('/api/v1/portal', portalRouter);
 app.use('/api/v1/admin/staff', staffRouter);
 app.use('/api/v1/onboarding', parentOnboardingRouter);
+app.use('/api/v1/consent-forms', consentFormRouter);
 app.use('/api/v1/centres', centreRouter);
 app.use('/api/v1/assessments', assessmentRouter);
 app.use('/api/v1/rankings', rankingsRouter);
@@ -88,6 +91,11 @@ AppDataSource.initialize()
             await testimonialService.ensureTableExists();
         } catch (err) {
             console.error('Warning: failed to ensure parent_testimonials table on startup:', err);
+        }
+        try {
+            await consentFormService.ensureTableExists();
+        } catch (err) {
+            console.error('Warning: failed to ensure child_consent_forms table on startup:', err);
         }
         try {
             await AppDataSource.query('ALTER TABLE parents ALTER COLUMN email DROP NOT NULL');

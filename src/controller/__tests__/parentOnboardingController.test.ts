@@ -118,4 +118,9 @@ describe('ParentOnboardingController POST /api/v1/onboarding/parent/register', (
         expect(res.body.message).toBe('Missing required fields: firstName, lastName, address, username, password');
         expect(completeSpy).not.toHaveBeenCalled();
     });
+
+    test('no longer exposes parent self-onboarding consent form endpoint (returns 404)', async () => {
+        const res = await request(createTestApp()).get('/api/v1/onboarding/parent/101/consent-form');
+        expect(res.status).toBe(404);
+    });
 });

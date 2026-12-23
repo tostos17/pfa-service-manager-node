@@ -111,28 +111,4 @@ router.post('/parent/register', async (req: Request, res: Response, next: NextFu
     }
 });
 
-/**
- * GET /api/v1/onboarding/parent/:id/consent-form
- * DIRECTOR ONLY — Retrieve a registered parent's complete data for the printable consent form.
- *
- * Returns: { formData, consentStatement, generatedAt }
- */
-router.get(
-    '/parent/:id/consent-form',
-    authenticateJwt,
-    requireRoles(['DIRECTOR']),
-    async (req: AuthenticatedRequest, res: Response, next: NextFunction) => {
-        try {
-            const parentId = parseInt(req.params.id);
-            if (isNaN(parentId)) {
-                return res.status(400).json({ success: false, message: 'Invalid parent ID' });
-            }
-            const result = await parentOnboardingService.getConsentFormData(parentId);
-            return res.json({ success: true, body: result });
-        } catch (err) {
-            next(err);
-        }
-    }
-);
-
 export default router;

@@ -10,6 +10,8 @@ import { PlayerAssessment } from '../model/PlayerAssessment';
 import { getPerformanceBand } from './AssessmentService';
 import { physicalMetricService } from './PhysicalMetricService';
 import { trainingService } from './TrainingService';
+import { authService } from './AuthService';
+import { consentFormService, parseOptionalMediaConsent } from './ConsentFormService';
 import { AppError } from '../error/AppError';
 
 const getLocalDateString = (date: Date = new Date()): string => {
@@ -433,6 +435,37 @@ export class PortalService {
             upcomingMatches,
             assessments,
             physicalDevelopment
+        };
+    }
+
+    // 4. Parent Register Child & Automatically Generate Consent Form
+    async registerChildByParent(
+        parentUserId: number,
+        requestBody: any,
+        file?: { buffer: Buffer; originalname: string; mimetype: string }
+    ) {
+        const mediaConsent = parseOptionalMediaConsent(requestBody?.mediaConsent);
+        const body = { ...requestBody, parentId: String(parentUserId) };
+
+        const registration = await authService.registerPlayer(
+            body,
+            file ? file.buffer : undefined,
+            file ? file.originalname : undefined,
+            file ? file.mimetype : undefined
+        );
+
+        const consentForm = await consentFormService.generateForChild(
+            registration.player.id,
+            parentUserId,
+            { mediaConsent }
+        );
+
+        return {
+            message: registration.message,
+            id: registration.player.id,
+            playerId: registration.player.playerId,
+            consentFormId: Number(consentForm.id),
+            consentFormReference: consentForm.referenceNumber
         };
     }
 }
