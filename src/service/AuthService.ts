@@ -3,7 +3,7 @@ import { User } from '../model/User';
 import { Role } from '../model/Role';
 import { Coach } from '../model/Coach';
 import { Player } from '../model/Player';
-import { PlayerProfile, DominantFoot, Position } from '../model/PlayerProfile';
+import { PlayerProfile, DominantFoot, normalizeOptionalPosition } from '../model/PlayerProfile';
 import { Account } from '../model/Account';
 import { AppError } from '../error/AppError';
 import { Admin } from '../model/Admin';
@@ -207,6 +207,7 @@ export class AuthService {
         const parentRepository = AppDataSource.getRepository(Parent);
 
         this.validateHealthEntries(request.healthy, request.healthConcernDescription);
+        const normalizedPosition = normalizeOptionalPosition(request.position);
 
         const existingUser = await userRepository.findOne({ where: { username: request.username } });
         if (existingUser) {
@@ -272,7 +273,7 @@ export class AuthService {
             dominantFoot: (request.dominantFoot || 'RIGHT').toUpperCase() as DominantFoot,
             player: savedPlayer,
             active: true,
-            position: Position.FORWARD // Default fallback
+            position: normalizedPosition
         });
         await AppDataSource.getRepository(PlayerProfile).save(initialProfile);
 

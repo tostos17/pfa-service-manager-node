@@ -31,7 +31,7 @@ const mapPlayerToLineupDto = (player: Player, isSubstitute = false): ActiveLineu
         playerId: player.playerId,
         firstName: player.firstName,
         lastName: player.lastName,
-        position: profile ? profile.position : null,
+        position: profile?.position ?? null,
         jerseyNumber: profile ? profile.preferredJerseyNumber : null,
         photoUrl: player.passportUrl || null,
         isSubstitute
@@ -708,7 +708,7 @@ export class MatchService {
                 playerId: player.playerId,
                 firstName: player.firstName,
                 lastName: player.lastName,
-                position: profile ? profile.position : null,
+                position: profile?.position ?? null,
                 jerseyNumber: profile ? profile.preferredJerseyNumber : null,
                 photoUrl: player.passportUrl || null
             };

@@ -1,6 +1,7 @@
 import { Entity, PrimaryColumn, Column, OneToOne, JoinColumn, ManyToOne } from 'typeorm';
 import { Player } from './Player';
 import { Category } from './Category';
+import { AppError } from '../error/AppError';
 
 export enum DominantFoot {
     LEFT = 'LEFT',
@@ -14,6 +15,22 @@ export enum Position {
     MIDFIELDER = 'MIDFIELDER',
     FORWARD = 'FORWARD'
 }
+
+const VALID_POSITIONS = new Set<string>(Object.values(Position));
+
+export const normalizeOptionalPosition = (position?: string | null): Position | null => {
+    if (position === undefined || position === null) return null;
+    const normalized = String(position).trim().toUpperCase();
+    if (!normalized) return null;
+    if (!VALID_POSITIONS.has(normalized)) {
+        throw new AppError(
+            `Invalid player position '${position}'. Allowed values: ${Object.values(Position).join(', ')}.`,
+            400,
+            'Bad Request'
+        );
+    }
+    return normalized as Position;
+};
 
 @Entity('player_profiles')
 export class PlayerProfile {
@@ -29,8 +46,8 @@ export class PlayerProfile {
     @Column({ name: 'dominant_foot', type: 'varchar', length: 15, nullable: false })
     dominantFoot!: DominantFoot;
 
-    @Column({ type: 'varchar', length: 30, nullable: false })
-    position!: Position;
+    @Column({ type: 'varchar', length: 30, nullable: true })
+    position?: Position | null;
 
     @Column({ name: 'preferred_jersey_number', type: 'integer', nullable: true })
     preferredJerseyNumber?: number;

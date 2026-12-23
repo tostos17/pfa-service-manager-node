@@ -1,6 +1,6 @@
 import { AppDataSource } from '../config/database';
 import { Player } from '../model/Player';
-import { PlayerProfile, DominantFoot, Position } from '../model/PlayerProfile';
+import { PlayerProfile, DominantFoot, normalizeOptionalPosition } from '../model/PlayerProfile';
 import { Category } from '../model/Category';
 import { Match } from '../model/Match';
 import { Goal } from '../model/Goal';
@@ -30,7 +30,11 @@ export class PlayerProfileService {
         profile.heightCm = parseFloat(request.heightCm || '0');
         profile.weightKg = parseFloat(request.weightKg || '0');
         profile.dominantFoot = (request.dominantFoot || 'RIGHT').toUpperCase() as DominantFoot;
-        profile.position = (request.position || 'FORWARD').toUpperCase() as Position;
+        if (request.position !== undefined) {
+            profile.position = normalizeOptionalPosition(request.position);
+        } else if (profile.position === undefined) {
+            profile.position = null;
+        }
         profile.preferredJerseyNumber = request.preferredJerseyNumber ? parseInt(request.preferredJerseyNumber) : undefined;
         profile.biography = request.biography;
 
@@ -98,7 +102,7 @@ export class PlayerProfileService {
         if (!profile) {
             throw new Error('Player not found');
         }
-        profile.position = request.position.toUpperCase() as Position;
+        profile.position = normalizeOptionalPosition(request.position);
         await profileRepository.save(profile);
         return 'Position updated Successfully';
     }
@@ -245,7 +249,7 @@ export class PlayerProfileService {
             heightCm: profile.heightCm,
             weightKg: profile.weightKg,
             dominantFoot: profile.dominantFoot,
-            position: profile.position,
+            position: profile.position ?? null,
             preferredJerseyNumber: profile.preferredJerseyNumber,
             biography: profile.biography,
             photo: player.passportUrl || null,

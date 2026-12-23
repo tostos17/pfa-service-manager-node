@@ -176,7 +176,7 @@ export class PortalService {
                     heightCm: player.playerProfile.heightCm,
                     weightKg: player.playerProfile.weightKg,
                     dominantFoot: player.playerProfile.dominantFoot,
-                    position: player.playerProfile.position,
+                    position: player.playerProfile.position ?? null,
                     preferredJerseyNumber: player.playerProfile.preferredJerseyNumber,
                     biography: player.playerProfile.biography,
                     category: player.playerProfile.category?.name || 'GENERAL'
@@ -422,7 +422,7 @@ export class PortalService {
                     heightCm: child.playerProfile.heightCm,
                     weightKg: child.playerProfile.weightKg,
                     dominantFoot: child.playerProfile.dominantFoot,
-                    position: child.playerProfile.position,
+                    position: child.playerProfile.position ?? null,
                     preferredJerseyNumber: child.playerProfile.preferredJerseyNumber,
                     biography: child.playerProfile.biography,
                     category: child.playerProfile.category?.name || 'GENERAL'

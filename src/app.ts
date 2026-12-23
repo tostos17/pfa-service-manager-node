@@ -94,6 +94,11 @@ AppDataSource.initialize()
         } catch (err) {
             console.error('Warning: failed to ensure nullable parents.email column on startup:', err);
         }
+        try {
+            await AppDataSource.query('ALTER TABLE player_profiles ALTER COLUMN position DROP NOT NULL');
+        } catch (err) {
+            console.error('Warning: failed to ensure nullable player_profiles.position column on startup:', err);
+        }
         app.listen(PORT, () => {
             console.log(`Node.js pfa-service-manager running on port ${PORT}`);
         });
