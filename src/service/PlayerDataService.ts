@@ -8,6 +8,7 @@ import { AppError } from '../error/AppError';
 import { storageService } from './StorageService';
 import { centreService } from './CentreService';
 import { financialAuditService } from './FinancialAuditService';
+import { computeInvoiceFinancialState } from './InvoiceAdjustmentUtils';
 import { appCache, CACHE_KEYS } from '../config/cache';
 
 export interface UpdatePlayerDiscountInput {
@@ -41,6 +42,7 @@ export const normalizeDiscountInput = (
 export const computeUpdatedTuitionInvoice = (
     invoice: {
         grossAmount?: number | string | null;
+        adjustmentAmount?: number | string | null;
         totalAmount: number | string;
         amountDue: number | string;
     },
@@ -58,18 +60,27 @@ export const computeUpdatedTuitionInvoice = (
 
     const alreadyPaid = Math.max(0, Math.round((oldTotal - oldDue) * 100) / 100);
     const discountPercent = account.discounted && Number(account.percentDiscount) > 0 ? Number(account.percentDiscount) : 0;
-    const totalAmount = financialAuditService.calculateInvoiceAmount(account as Account, gross);
-    const discountAmount = Math.round((gross - totalAmount) * 100) / 100;
-    const amountDue = Math.max(0, Math.round((totalAmount - alreadyPaid) * 100) / 100);
-    const status = amountDue <= 0 ? 'SETTLED' : alreadyPaid > 0 ? 'PARTIALLY_PAID' : 'UNSETTLED';
+    const afterDiscount = financialAuditService.calculateInvoiceAmount(account as Account, gross);
+    const discountAmount = Math.round((gross - afterDiscount) * 100) / 100;
+    const adjustmentAmount =
+        invoice.adjustmentAmount !== null && invoice.adjustmentAmount !== undefined
+            ? Math.max(0, parseFloat(String(invoice.adjustmentAmount)) || 0)
+            : 0;
+
+    const state = computeInvoiceFinancialState({
+        grossAmount: gross,
+        discountAmount,
+        adjustmentAmount,
+        alreadyPaid
+    });
 
     return {
-        grossAmount: Math.round(gross * 100) / 100,
+        grossAmount: state.grossAmount,
         discountPercent,
-        discountAmount,
-        totalAmount,
-        amountDue,
-        status
+        discountAmount: state.discountAmount,
+        totalAmount: state.totalAmount,
+        amountDue: state.amountDue,
+        status: state.status
     };
 };
 
@@ -194,7 +205,7 @@ export class PlayerDataService {
                         .where('inv.account_player_id = :accountId', { accountId: Number(account.id) })
                         .andWhere('inv.term_id = :termId', { termId: Number(activeTerm.id) })
                         .andWhere("UPPER(inv.category) = 'TUITION'")
-                        .andWhere("UPPER(inv.status) <> 'SETTLED'")
+                        .andWhere("UPPER(inv.status) NOT IN ('SETTLED', 'WAIVED')")
                         .getMany();
 
                     const fallbackCentreFee = player.centre

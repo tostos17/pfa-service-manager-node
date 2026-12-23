@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import { billingService } from '../service/BillingService';
-import { authenticateJwt, requireRoles } from '../middleware/auth';
+import { authenticateJwt, AuthenticatedRequest, requireRoles } from '../middleware/auth';
+import { AppError } from '../error/AppError';
 
 const router = Router();
 
@@ -63,6 +64,93 @@ router.get('/invoices/:invoiceId/part-payments', authenticateJwt, async (req, re
     try {
         const result = await billingService.getPartPaymentsByInvoice(parseInt(req.params.invoiceId));
         return res.json({ success: true, body: result, message: 'Part payments retrieved successfully.' });
+    } catch (err) {
+        next(err);
+    }
+});
+
+// 2b. Invoice Adjustments & Date-Based Proration (Admin & Director)
+router.get('/invoices/:invoiceId/proration-preview', authenticateJwt, requireRoles(['ADMIN', 'DIRECTOR']), async (req, res, next) => {
+    try {
+        const invoiceId = parseInt(req.params.invoiceId, 10);
+        if (isNaN(invoiceId)) {
+            throw new AppError('Invalid invoice ID.', 400, 'Bad Request');
+        }
+        const effectiveDate = req.query.effectiveDate ? String(req.query.effectiveDate) : undefined;
+        const roundingIncrement =
+            req.query.roundingIncrement !== undefined && String(req.query.roundingIncrement).trim() !== ''
+                ? Number(req.query.roundingIncrement)
+                : undefined;
+
+        const result = await billingService.getInvoiceProrationPreview(invoiceId, effectiveDate, roundingIncrement);
+        return res.json({
+            success: true,
+            body: result,
+            message: 'Proration preview calculated successfully.'
+        });
+    } catch (err) {
+        next(err);
+    }
+});
+
+router.get('/invoices/:invoiceId/adjustments', authenticateJwt, requireRoles(['ADMIN', 'DIRECTOR']), async (req, res, next) => {
+    try {
+        const invoiceId = parseInt(req.params.invoiceId, 10);
+        if (isNaN(invoiceId)) {
+            throw new AppError('Invalid invoice ID.', 400, 'Bad Request');
+        }
+        const result = await billingService.getInvoiceAdjustments(invoiceId);
+        return res.json({
+            success: true,
+            body: result,
+            message: 'Invoice adjustments retrieved successfully.'
+        });
+    } catch (err) {
+        next(err);
+    }
+});
+
+router.post('/invoices/:invoiceId/adjustments', authenticateJwt, requireRoles(['ADMIN', 'DIRECTOR']), async (req: AuthenticatedRequest, res, next) => {
+    try {
+        const invoiceId = parseInt(req.params.invoiceId, 10);
+        if (isNaN(invoiceId)) {
+            throw new AppError('Invalid invoice ID.', 400, 'Bad Request');
+        }
+        const result = await billingService.applyInvoiceAdjustment(invoiceId, req.body, {
+            id: req.user?.id ?? null,
+            username: req.user?.username ?? null
+        });
+        return res.status(201).json({
+            success: true,
+            body: result,
+            message: 'Invoice adjustment applied successfully.'
+        });
+    } catch (err) {
+        next(err);
+    }
+});
+
+router.post('/invoices/:invoiceId/adjustments/:adjustmentId/reverse', authenticateJwt, requireRoles(['ADMIN', 'DIRECTOR']), async (req: AuthenticatedRequest, res, next) => {
+    try {
+        const invoiceId = parseInt(req.params.invoiceId, 10);
+        const adjustmentId = parseInt(req.params.adjustmentId, 10);
+        if (isNaN(invoiceId) || isNaN(adjustmentId)) {
+            throw new AppError('Invalid invoice ID or adjustment ID.', 400, 'Bad Request');
+        }
+        const result = await billingService.reverseInvoiceAdjustment(
+            invoiceId,
+            adjustmentId,
+            req.body?.reason,
+            {
+                id: req.user?.id ?? null,
+                username: req.user?.username ?? null
+            }
+        );
+        return res.status(201).json({
+            success: true,
+            body: result,
+            message: 'Invoice adjustment reversed successfully.'
+        });
     } catch (err) {
         next(err);
     }

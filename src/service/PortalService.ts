@@ -225,6 +225,7 @@ export class PortalService {
                 .leftJoinAndSelect('account.player', 'player')
                 .leftJoinAndSelect('invoice.term', 'term')
                 .leftJoinAndSelect('term.session', 'session')
+                .leftJoinAndSelect('invoice.adjustments', 'adjustments')
                 .where('account.id IN (:...ids)', { ids: childrenIds })
                 .orderBy('invoice.createdAt', 'DESC')
                 .getMany();
@@ -236,7 +237,18 @@ export class PortalService {
                     : netAmount;
                 const discountPercent = Number(inv.discountPercent || 0);
                 const discountAmount = parseFloat((inv.discountAmount || 0).toString());
+                const adjustmentAmount = parseFloat((inv.adjustmentAmount || 0).toString());
                 const amountDue = parseFloat(inv.amountDue.toString());
+                const adjustments = [...(inv.adjustments || [])]
+                    .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime())
+                    .map((adj) => ({
+                        id: Number(adj.id),
+                        type: adj.adjustmentType,
+                        calculationMode: adj.calculationMode,
+                        amount: parseFloat(adj.amount.toString()),
+                        reason: adj.reason,
+                        createdAt: adj.createdAt
+                    }));
 
                 return {
                     id: Number(inv.id),
@@ -253,6 +265,8 @@ export class PortalService {
                     grossAmount,
                     discountPercent,
                     discountAmount,
+                    adjustmentAmount,
+                    adjustments,
                     amount: netAmount,
                     amountDue,
                     status: inv.status
@@ -337,11 +351,12 @@ export class PortalService {
             financialSummary: {
                 totalGrossBilled: Math.round(invoices.reduce((s, i) => s + (Number(i.grossAmount) || 0), 0) * 100) / 100,
                 totalDiscountSavings: Math.round(invoices.reduce((s, i) => s + (Number(i.discountAmount) || 0), 0) * 100) / 100,
+                totalAdjustmentSavings: Math.round(invoices.reduce((s, i) => s + (Number(i.adjustmentAmount) || 0), 0) * 100) / 100,
                 totalBilled: Math.round(invoices.reduce((s, i) => s + (Number(i.amount) || 0), 0) * 100) / 100,
                 totalPaid: Math.round(payments.reduce((s, p) => s + (Number(p.amount) || 0), 0) * 100) / 100,
                 totalOutstanding: Math.round(
                     invoices
-                        .filter((i) => i.status !== 'SETTLED' && i.status !== 'PAID')
+                        .filter((i) => i.status !== 'SETTLED' && i.status !== 'PAID' && i.status !== 'WAIVED')
                         .reduce((s, i) => s + (Number(i.amountDue) || 0), 0) * 100
                 ) / 100
             },
@@ -445,7 +460,16 @@ export class PortalService {
         file?: { buffer: Buffer; originalname: string; mimetype: string }
     ) {
         const mediaConsent = parseOptionalMediaConsent(requestBody?.mediaConsent);
-        const body = { ...requestBody, parentId: String(parentUserId) };
+        const {
+            initialTuitionAdjustment: _ignoredAdj,
+            waiveCurrentTermTuition: _ignoredWaive,
+            prorateCurrentTermTuition: _ignoredProrate,
+            tuitionAdjustmentReason: _ignoredReason,
+            tuitionEffectiveDate: _ignoredDate,
+            tuitionRoundingIncrement: _ignoredRound,
+            ...sanitizedBody
+        } = requestBody || {};
+        const body = { ...sanitizedBody, parentId: String(parentUserId) };
 
         const registration = await authService.registerPlayer(
             body,

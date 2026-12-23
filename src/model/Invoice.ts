@@ -1,7 +1,8 @@
-import { Entity, PrimaryGeneratedColumn, Column, ManyToOne, JoinColumn, BeforeInsert } from 'typeorm';
+import { Entity, PrimaryGeneratedColumn, Column, ManyToOne, OneToMany, JoinColumn, BeforeInsert } from 'typeorm';
 import { Account } from './Account';
 import { Term } from './Term';
 import { Centre } from './Centre';
+import { InvoiceAdjustment } from './InvoiceAdjustment';
 
 @Entity('invoices')
 export class Invoice {
@@ -29,6 +30,9 @@ export class Invoice {
     @Column({ name: 'discount_amount', type: 'numeric', precision: 12, scale: 2, default: 0.0 })
     discountAmount!: number;
 
+    @Column({ name: 'adjustment_amount', type: 'numeric', precision: 12, scale: 2, default: 0.0 })
+    adjustmentAmount!: number;
+
     @Column({ name: 'total_amount', type: 'numeric', precision: 12, scale: 2, nullable: false })
     totalAmount!: number;
 
@@ -42,7 +46,10 @@ export class Invoice {
     description?: string;
 
     @Column({ length: 30, default: 'UNSETTLED' })
-    status!: string; // UNSETTLED, PARTIALLY_PAID, SETTLED
+    status!: string; // UNSETTLED, PARTIALLY_PAID, SETTLED, WAIVED
+
+    @OneToMany(() => InvoiceAdjustment, (adjustment) => adjustment.invoice)
+    adjustments?: InvoiceAdjustment[];
 
     @Column({ name: 'created_at', type: 'timestamp', nullable: false })
     createdAt!: Date;

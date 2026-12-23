@@ -18,6 +18,7 @@ import { Category } from '../model/Category';
 import { Session } from '../model/Session';
 import { Term } from '../model/Term';
 import { Invoice } from '../model/Invoice';
+import { InvoiceAdjustment } from '../model/InvoiceAdjustment';
 import { Payment } from '../model/Payment';
 import { PaymentAllocation } from '../model/PaymentAllocation';
 import { InvoicePayment } from '../model/InvoicePayment';
@@ -52,7 +53,7 @@ import { DataSourceOptions } from 'typeorm';
 
 const entities = [
     Role, User, Parent, Coach, Director, Admin, Player, PlayerProfile, Category, Account,
-    Session, Term, Invoice, Payment, PaymentAllocation, InvoicePayment,
+    Session, Term, Invoice, InvoiceAdjustment, Payment, PaymentAllocation, InvoicePayment,
     AttendanceEvent, PlayerAttendanceLine, AcademyExpense, InformationHub, CarouselSlide,
     AnalyticsDailyVisitor, AnalyticsDailyMetric,
     Match, MatchEvent, MatchStateEvent, FreekickEvent, CardEvent, CornerEvent, MatchActionEvent,

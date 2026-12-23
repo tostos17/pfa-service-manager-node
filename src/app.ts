@@ -29,6 +29,7 @@ import consentFormRouter from './controller/ConsentFormController';
 import { physicalMetricService } from './service/PhysicalMetricService';
 import { testimonialService } from './service/TestimonialService';
 import { consentFormService } from './service/ConsentFormService';
+import { billingService } from './service/BillingService';
 import { errorHandler } from './middleware/errorHandler';
 
 dotenv.config();
@@ -96,6 +97,11 @@ AppDataSource.initialize()
             await consentFormService.ensureTableExists();
         } catch (err) {
             console.error('Warning: failed to ensure child_consent_forms table on startup:', err);
+        }
+        try {
+            await billingService.ensureAdjustmentSchemaExists();
+        } catch (err) {
+            console.error('Warning: failed to ensure invoice_adjustments schema on startup:', err);
         }
         try {
             await AppDataSource.query('ALTER TABLE parents ALTER COLUMN email DROP NOT NULL');

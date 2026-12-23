@@ -1,5 +1,6 @@
 import { randomBytes } from 'crypto';
 import * as fs from 'fs';
+import * as path from 'path';
 import { AppDataSource } from '../config/database';
 import { appCache, CACHE_KEYS } from '../config/cache';
 import { AppError } from '../error/AppError';
@@ -7,6 +8,7 @@ import { ChildConsentForm } from '../model/ChildConsentForm';
 import { Player } from '../model/Player';
 import { Parent } from '../model/Parent';
 import { AgeCalculator } from '../utils/AgeCalculator';
+import { ACADEMY_LOGO_DATA_URI } from '../assets/academyLogo';
 
 export const DEFAULT_CONSENT_STATEMENT =
     'I consent to my child taking part in the sport development training. My child and I agree to adhere to the code of conduct as set out by the management and also understand that injuries might occur during training and matches. A photographer/video operator may be present to take images which the sport development may use globally for promotional purposes. I give permission for my child to be photographed/filmed. (Yes / No)';
@@ -141,33 +143,31 @@ const formatDisplayDate = (dateInput?: string | Date | null): string => {
     });
 };
 
-const loadAcademyLogoBase64 = (): string => {
+export const loadAcademyLogoBase64 = (): string => {
     let logoBase64 = appCache.get<string>(CACHE_KEYS.BASE64_LOGO) || '';
     if (!logoBase64) {
         try {
-            const candidatePaths = [
-                '/home/fowobi/Pictures/pfa_logo.jpeg',
-                '/home/fowobi/Downloads/pfa_logo.jpeg'
-            ];
-            for (const logoPath of candidatePaths) {
-                if (fs.existsSync(logoPath)) {
-                    const logoBuffer = fs.readFileSync(logoPath);
-                    logoBase64 = `data:image/jpeg;base64,${logoBuffer.toString('base64')}`;
-                    appCache.set(CACHE_KEYS.BASE64_LOGO, logoBase64);
-                    break;
-                }
+            const assetPath = path.resolve(__dirname, '../assets/pfa-logo.jpg');
+            if (fs.existsSync(assetPath)) {
+                const logoBuffer = fs.readFileSync(assetPath);
+                logoBase64 = `data:image/jpeg;base64,${logoBuffer.toString('base64')}`;
             }
         } catch (err) {
             console.error('Failed to read academy logo image for consent form:', err);
         }
+        if (!logoBase64) {
+            logoBase64 = ACADEMY_LOGO_DATA_URI;
+        }
+        appCache.set(CACHE_KEYS.BASE64_LOGO, logoBase64);
     }
     return logoBase64;
 };
 
-export const renderPrintableConsentFormHtml = (form: ConsentFormDetailDto, logoBase64: string = ''): string => {
+export const renderPrintableConsentFormHtml = (form: ConsentFormDetailDto, logoBase64?: string): string => {
     const child = form.child;
     const parent = form.parent;
     const centre = child.centre;
+    const resolvedLogo = logoBase64 || loadAcademyLogoBase64();
 
     const safePassportImg = isSafeImageUrl(child.passportUrl)
         ? `<img src="${escapeHtml(child.passportUrl)}" class="passport-photo" alt="Child Passport Photo">`
@@ -264,22 +264,10 @@ export const renderPrintableConsentFormHtml = (form: ConsentFormDetailDto, logoB
         }
 
         .academy-logo {
-            max-height: 72px;
+            max-height: 88px;
+            width: auto;
             object-fit: contain;
-        }
-
-        .logo-fallback {
-            width: 68px;
-            height: 68px;
-            border-radius: 50%;
-            background-color: #0a2240;
-            color: #ffffff;
-            display: flex;
-            align-items: center;
-            justify-content: center;
-            font-weight: 700;
-            font-size: 20px;
-            letter-spacing: 1px;
+            display: block;
         }
 
         .academy-details {
@@ -549,14 +537,14 @@ export const renderPrintableConsentFormHtml = (form: ConsentFormDetailDto, logoB
     <div class="form-sheet">
         <div class="header-section">
             <div>
-                ${logoBase64 ? `<img src="${logoBase64}" class="academy-logo" alt="Pioneers Football Academy Logo">` : `<div class="logo-fallback">PFA</div>`}
+                <img src="${resolvedLogo}" class="academy-logo" alt="Pioneers Football Academy Logo">
             </div>
             <div class="academy-details">
                 <h1 class="academy-name">PIONEERS FOOTBALL ACADEMY</h1>
                 <p class="academy-motto">Dedication and Loyalty${centre?.name ? ` — ${escapeHtml(centre.name)}` : ''}</p>
                 ${centre?.address ? `<p class="academy-contact">${escapeHtml(centre.address)}</p>` : ''}
-                <p class="academy-contact">Email: info@pioneersfootballacademy.com</p>
-                <p class="academy-contact">Phone: ${escapeHtml(centre?.phone || '+234 (0) 803 762 9350')}</p>
+                <p class="academy-contact">Email: pioneersfootballacademy@gmail.com</p>
+                <p class="academy-contact">Phone: ${escapeHtml(centre?.phone || '+234 (0) 708 102 7745')}</p>
             </div>
         </div>
 

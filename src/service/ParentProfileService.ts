@@ -159,13 +159,21 @@ export class ParentProfileService {
     private mapToInvoiceResponse(invoice: Invoice) {
         const player = invoice.account ? invoice.account.player : null;
         const termName = invoice.term ? `${invoice.term.session.name} - ${invoice.term.name}` : 'N/A';
+        const totalAmount = parseFloat(invoice.totalAmount.toString());
+        const grossAmount =
+            invoice.grossAmount !== null && invoice.grossAmount !== undefined
+                ? parseFloat(invoice.grossAmount.toString())
+                : totalAmount;
         return {
             invoiceId: Number(invoice.id),
             accountId: invoice.account ? Number(invoice.account.id) : null,
             playerId: player ? player.playerId : null,
             playerName: player ? `${player.firstName} ${player.lastName}` : 'Unknown',
             termDisplayName: termName,
-            totalAmount: parseFloat(invoice.totalAmount.toString()),
+            grossAmount,
+            discountAmount: parseFloat((invoice.discountAmount || 0).toString()),
+            adjustmentAmount: parseFloat((invoice.adjustmentAmount || 0).toString()),
+            totalAmount,
             amountDue: parseFloat(invoice.amountDue.toString()),
             category: invoice.category,
             description: invoice.description,

@@ -2,20 +2,67 @@ import { AppDataSource } from '../config/database';
 import { Account } from '../model/Account';
 import { Term } from '../model/Term';
 import { Invoice } from '../model/Invoice';
+import { InvoiceAdjustment } from '../model/InvoiceAdjustment';
 import { Payment } from '../model/Payment';
 import { PaymentAllocation } from '../model/PaymentAllocation';
 import { Player } from '../model/Player';
 import { PlayerProfile } from '../model/PlayerProfile';
 import { Centre } from '../model/Centre';
 import { AcademyExpense } from '../model/AcademyExpense';
+import { AppError } from '../error/AppError';
 import { centreService } from './CentreService';
 import { financialAuditService } from './FinancialAuditService';
+import {
+    ApplyInvoiceAdjustmentInput,
+    computeInvoiceFinancialState,
+    computeProrationPreview,
+    resolveInvoiceAdjustmentInput,
+    roundCurrency
+} from './InvoiceAdjustmentUtils';
 import { randomUUID } from 'crypto';
 import { numberToWords } from '../utils/numberToWords';
 import * as fs from 'fs';
 import { appCache, CACHE_KEYS } from '../config/cache';
 
+export interface AdjustmentActor {
+    id?: number | null;
+    username?: string | null;
+}
+
 export class BillingService {
+    async ensureAdjustmentSchemaExists(): Promise<void> {
+        await AppDataSource.query(`
+            ALTER TABLE invoices
+            ADD COLUMN IF NOT EXISTS adjustment_amount NUMERIC(12, 2) NOT NULL DEFAULT 0.00;
+        `);
+
+        await AppDataSource.query(`
+            CREATE TABLE IF NOT EXISTS invoice_adjustments (
+                id                      BIGSERIAL PRIMARY KEY,
+                invoice_id              BIGINT NOT NULL REFERENCES invoices(id) ON DELETE CASCADE,
+                adjustment_type         VARCHAR(40) NOT NULL,
+                calculation_mode        VARCHAR(30) NOT NULL,
+                amount                  NUMERIC(12, 2) NOT NULL,
+                reason                  TEXT NOT NULL,
+                metadata                JSONB,
+                reversed_adjustment_id  BIGINT REFERENCES invoice_adjustments(id) ON DELETE SET NULL,
+                applied_by_user_id      BIGINT REFERENCES users(id) ON DELETE SET NULL,
+                applied_by_username     VARCHAR(100),
+                created_at              TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT CURRENT_TIMESTAMP
+            );
+        `);
+
+        await AppDataSource.query(`
+            CREATE INDEX IF NOT EXISTS idx_invoice_adjustments_invoice_created
+                ON invoice_adjustments (invoice_id, created_at DESC);
+        `);
+
+        await AppDataSource.query(`
+            CREATE UNIQUE INDEX IF NOT EXISTS uq_invoice_adjustments_reversed_id
+                ON invoice_adjustments (reversed_adjustment_id)
+                WHERE reversed_adjustment_id IS NOT NULL;
+        `);
+    }
     async calculateActiveTermLedgerMatrix(centreId?: number) {
         let fullMatrix = appCache.get<any[]>(CACHE_KEYS.LEDGER_SUMMARY);
 
@@ -78,6 +125,11 @@ export class BillingService {
                     .filter((inv) => inv.category.toUpperCase() !== 'TUITION')
                     .reduce((sum, inv) => sum + parseFloat(inv.totalAmount.toString()), 0);
 
+                const termAdjustments = activeInvoices.reduce(
+                    (sum, inv) => sum + parseFloat((inv.adjustmentAmount || 0).toString()),
+                    0
+                );
+
                 const totalPaid = activePayments.reduce((sum, pay) => sum + parseFloat(pay.amountPaid.toString()), 0);
 
                 const broughtForward = parseFloat(account.broughtForward.toString());
@@ -98,6 +150,7 @@ export class BillingService {
                     percentDiscount: Number(account.percentDiscount || 0),
                     broughtForward,
                     termTuition,
+                    termAdjustments: roundCurrency(termAdjustments),
                     nonFeeCharges,
                     totalPaid,
                     outstanding
@@ -143,6 +196,8 @@ export class BillingService {
                     tuitionInvoiced: 0,
                     otherInvoiced: 0,
                     totalInvoiced: 0,
+                    totalAdjustments: 0,
+                    waivedInvoicesCount: 0,
                     totalCollected: 0,
                     totalOutstanding: 0,
                     collectionRatePct: 0,
@@ -164,6 +219,8 @@ export class BillingService {
                     tuitionInvoiced: 0,
                     otherInvoiced: 0,
                     totalInvoiced: 0,
+                    totalAdjustments: 0,
+                    waivedInvoicesCount: 0,
                     totalCollected: 0,
                     totalOutstanding: 0,
                     collectionRatePct: 0,
@@ -205,6 +262,12 @@ export class BillingService {
                 .reduce((s, i) => s + parseFloat(i.totalAmount.toString()), 0);
 
             const totalInvoiced = tuitionInvoiced + otherInvoiced;
+            const totalAdjustments = roundCurrency(
+                centreInvoices.reduce((s, i) => s + parseFloat((i.adjustmentAmount || 0).toString()), 0)
+            );
+            const waivedInvoicesCount = centreInvoices.filter(
+                (i) => String(i.status || '').toUpperCase() === 'WAIVED'
+            ).length;
             const totalCollected = centrePayments.reduce((s, p) => s + parseFloat(p.amountPaid.toString()), 0);
             const totalOutstanding = centreInvoices.reduce((s, i) => s + parseFloat(i.amountDue.toString()), 0);
             const collectionRatePct = totalInvoiced > 0 ? Math.round((totalCollected / totalInvoiced) * 1000) / 10 : 0;
@@ -238,6 +301,8 @@ export class BillingService {
                 tuitionInvoiced,
                 otherInvoiced,
                 totalInvoiced,
+                totalAdjustments,
+                waivedInvoicesCount,
                 totalCollected,
                 totalOutstanding,
                 collectionRatePct,
@@ -279,6 +344,8 @@ export class BillingService {
         const totalTuitionInvoiced = byCentre.reduce((s, c) => s + c.tuitionInvoiced, 0);
         const totalOtherInvoiced = byCentre.reduce((s, c) => s + c.otherInvoiced, 0);
         const totalInvoiced = totalTuitionInvoiced + totalOtherInvoiced;
+        const totalAdjustments = roundCurrency(byCentre.reduce((s, c) => s + c.totalAdjustments, 0));
+        const waivedInvoicesCount = byCentre.reduce((s, c) => s + c.waivedInvoicesCount, 0);
         const totalCollected = byCentre.reduce((s, c) => s + c.totalCollected, 0);
         const totalOutstanding = byCentre.reduce((s, c) => s + c.totalOutstanding, 0);
         const totalDirectExpenses = byCentre.reduce((s, c) => s + c.approvedExpenses, 0);
@@ -298,6 +365,8 @@ export class BillingService {
                 tuitionInvoiced: totalTuitionInvoiced,
                 otherInvoiced: totalOtherInvoiced,
                 totalInvoiced,
+                totalAdjustments,
+                waivedInvoicesCount,
                 totalCollected,
                 totalOutstanding,
                 collectionRatePct: totalInvoiced > 0 ? Math.round((totalCollected / totalInvoiced) * 1000) / 10 : 0,
@@ -487,6 +556,14 @@ export class BillingService {
                 if (!inv) {
                     throw new Error('One or more targeted selected invoice objects could not be resolved.');
                 }
+                const invStatus = String(inv.status || '').toUpperCase();
+                if (invStatus === 'SETTLED' || invStatus === 'WAIVED') {
+                    throw new AppError(
+                        `Invoice #${inv.id} is already ${invStatus.toLowerCase()} and cannot accept further payments.`,
+                        400,
+                        'Bad Request'
+                    );
+                }
                 selectedInvoices.push(inv);
             }
 
@@ -574,6 +651,7 @@ export class BillingService {
             grossAmount,
             discountPercent,
             discountAmount,
+            adjustmentAmount: 0,
             totalAmount: netAmount,
             amountDue: netAmount,
             category,
@@ -584,6 +662,337 @@ export class BillingService {
         const saved = await invoiceRepository.save(invoice);
         appCache.del(CACHE_KEYS.LEDGER_SUMMARY);
         return saved;
+    }
+
+    async getInvoiceProrationPreview(
+        invoiceId: number,
+        effectiveDate?: string,
+        roundingIncrement?: number
+    ) {
+        const invoiceRepository = AppDataSource.getRepository(Invoice);
+        const allocationRepository = AppDataSource.getRepository(PaymentAllocation);
+
+        const invoice = await invoiceRepository.findOne({
+            where: { id: invoiceId },
+            relations: ['account', 'account.player', 'term', 'term.session', 'centre']
+        });
+
+        if (!invoice) {
+            throw new AppError(`Invoice record with ID #${invoiceId} does not exist.`, 404, 'Not Found');
+        }
+
+        if (!invoice.term || !invoice.term.startDate || !invoice.term.endDate) {
+            throw new AppError(
+                'Invoice term start and end dates are not configured for proration.',
+                400,
+                'Bad Request'
+            );
+        }
+
+        const alreadyPaid = await this.computeAllocatedPaidAmount(allocationRepository, invoice);
+        const totalAmount = parseFloat(invoice.totalAmount.toString());
+        const grossAmount =
+            invoice.grossAmount !== null && invoice.grossAmount !== undefined
+                ? parseFloat(invoice.grossAmount.toString())
+                : totalAmount;
+        const discountAmount = parseFloat((invoice.discountAmount || 0).toString());
+        const currentAdjustmentAmount = parseFloat((invoice.adjustmentAmount || 0).toString());
+
+        const resolvedEffectiveDate =
+            effectiveDate && effectiveDate.trim() !== ''
+                ? effectiveDate.trim()
+                : invoice.account?.player?.registrationDate || new Date().toISOString().split('T')[0];
+
+        const preview = computeProrationPreview({
+            termStartDate: invoice.term.startDate,
+            termEndDate: invoice.term.endDate,
+            effectiveDate: resolvedEffectiveDate,
+            grossAmount,
+            discountAmount,
+            currentAdjustmentAmount,
+            currentTotalAmount: totalAmount,
+            alreadyPaid,
+            roundingIncrement,
+            sessionStartDate: invoice.term.session?.startDate || null,
+            sessionEndDate: invoice.term.session?.endDate || null
+        });
+
+        return {
+            invoiceId: Number(invoice.id),
+            category: invoice.category,
+            status: invoice.status,
+            termName: invoice.term.name,
+            sessionName: invoice.term.session ? invoice.term.session.name : null,
+            playerName: invoice.account?.player
+                ? `${invoice.account.player.firstName} ${invoice.account.player.lastName}`.trim()
+                : 'Unknown',
+            ...preview
+        };
+    }
+
+    async getInvoiceAdjustments(invoiceId: number) {
+        const invoiceRepository = AppDataSource.getRepository(Invoice);
+        const adjustmentRepository = AppDataSource.getRepository(InvoiceAdjustment);
+
+        const invoice = await invoiceRepository.findOne({ where: { id: invoiceId } });
+        if (!invoice) {
+            throw new AppError(`Invoice record with ID #${invoiceId} does not exist.`, 404, 'Not Found');
+        }
+
+        const adjustments = await adjustmentRepository.find({
+            where: { invoice: { id: invoiceId } },
+            order: { createdAt: 'DESC', id: 'DESC' }
+        });
+
+        const reversedIds = new Set<number>(
+            adjustments
+                .filter((a) => a.reversedAdjustmentId !== null && a.reversedAdjustmentId !== undefined)
+                .map((a) => Number(a.reversedAdjustmentId))
+        );
+
+        return adjustments.map((adj) => this.mapAdjustmentToResponse(adj, reversedIds.has(Number(adj.id))));
+    }
+
+    async applyInvoiceAdjustment(
+        invoiceId: number,
+        input: ApplyInvoiceAdjustmentInput,
+        actor?: AdjustmentActor
+    ) {
+        const result = await AppDataSource.transaction(async (transactionManager) => {
+            const invoiceRepository = transactionManager.getRepository(Invoice);
+            const adjustmentRepository = transactionManager.getRepository(InvoiceAdjustment);
+            const allocationRepository = transactionManager.getRepository(PaymentAllocation);
+
+            const invoice = await invoiceRepository.findOne({
+                where: { id: invoiceId },
+                relations: ['account', 'account.player', 'centre', 'term', 'term.session']
+            });
+
+            if (!invoice) {
+                throw new AppError(`Invoice record with ID #${invoiceId} does not exist.`, 404, 'Not Found');
+            }
+
+            const alreadyPaid = await this.computeAllocatedPaidAmount(allocationRepository, invoice);
+            const currentTotal = parseFloat(invoice.totalAmount.toString());
+            const grossAmount =
+                invoice.grossAmount !== null && invoice.grossAmount !== undefined
+                    ? parseFloat(invoice.grossAmount.toString())
+                    : currentTotal;
+            const discountAmount = parseFloat((invoice.discountAmount || 0).toString());
+            const existingAdjustments = await adjustmentRepository.find({
+                where: { invoice: { id: invoice.id } }
+            });
+            const currentAdjustmentAmount =
+                existingAdjustments.length > 0
+                    ? roundCurrency(
+                          existingAdjustments.reduce((sum, a) => sum + parseFloat(a.amount.toString()), 0)
+                      )
+                    : parseFloat((invoice.adjustmentAmount || 0).toString());
+
+            const resolved = resolveInvoiceAdjustmentInput(input, {
+                grossAmount,
+                discountAmount,
+                currentAdjustmentAmount,
+                currentTotalAmount: currentTotal,
+                currentAmountDue: parseFloat(invoice.amountDue.toString()),
+                currentStatus: invoice.status,
+                alreadyPaid,
+                termStartDate: invoice.term?.startDate || null,
+                termEndDate: invoice.term?.endDate || null,
+                sessionStartDate: invoice.term?.session?.startDate || null,
+                sessionEndDate: invoice.term?.session?.endDate || null
+            });
+
+            const adjustment = adjustmentRepository.create({
+                invoice,
+                adjustmentType: resolved.adjustmentType,
+                calculationMode: resolved.calculationMode,
+                amount: resolved.amount,
+                reason: resolved.reason,
+                metadata: resolved.metadata,
+                reversedAdjustmentId: null,
+                appliedByUserId: actor?.id ? Number(actor.id) : null,
+                appliedByUsername: actor?.username || null,
+                createdAt: new Date()
+            });
+
+            const savedAdjustment = await adjustmentRepository.save(adjustment);
+
+            const nextAdjustmentTotal = roundCurrency(currentAdjustmentAmount + resolved.amount);
+            const updatedState = computeInvoiceFinancialState({
+                grossAmount,
+                discountAmount,
+                adjustmentAmount: nextAdjustmentTotal,
+                alreadyPaid
+            });
+
+            invoice.grossAmount = updatedState.grossAmount;
+            invoice.discountAmount = updatedState.discountAmount;
+            invoice.adjustmentAmount = updatedState.adjustmentAmount;
+            invoice.totalAmount = updatedState.totalAmount;
+            invoice.amountDue = updatedState.amountDue;
+            invoice.status = updatedState.status;
+
+            const savedInvoice = await invoiceRepository.save(invoice);
+
+            return {
+                adjustment: this.mapAdjustmentToResponse(savedAdjustment, false),
+                invoice: this.mapToInvoiceResponse(savedInvoice)
+            };
+        });
+
+        appCache.del(CACHE_KEYS.LEDGER_SUMMARY);
+        return result;
+    }
+
+    async reverseInvoiceAdjustment(
+        invoiceId: number,
+        adjustmentId: number,
+        reason: string,
+        actor?: AdjustmentActor
+    ) {
+        const trimmedReason = String(reason || '').trim();
+        if (trimmedReason.length < 3) {
+            throw new AppError('A reversal reason (at least 3 characters) is required.', 400, 'Bad Request');
+        }
+
+        const result = await AppDataSource.transaction(async (transactionManager) => {
+            const invoiceRepository = transactionManager.getRepository(Invoice);
+            const adjustmentRepository = transactionManager.getRepository(InvoiceAdjustment);
+            const allocationRepository = transactionManager.getRepository(PaymentAllocation);
+
+            const invoice = await invoiceRepository.findOne({
+                where: { id: invoiceId },
+                relations: ['account', 'account.player', 'centre', 'term', 'term.session']
+            });
+
+            if (!invoice) {
+                throw new AppError(`Invoice record with ID #${invoiceId} does not exist.`, 404, 'Not Found');
+            }
+
+            const existingAdjustments = await adjustmentRepository.find({
+                where: { invoice: { id: invoice.id } }
+            });
+
+            const target = existingAdjustments.find((a) => Number(a.id) === Number(adjustmentId));
+            if (!target) {
+                throw new AppError(
+                    `Adjustment #${adjustmentId} not found for invoice #${invoiceId}.`,
+                    404,
+                    'Not Found'
+                );
+            }
+
+            const targetAmount = parseFloat(target.amount.toString());
+            if (target.adjustmentType === 'REVERSAL' || targetAmount <= 0) {
+                throw new AppError('A reversal entry cannot be reversed.', 400, 'Bad Request');
+            }
+
+            const alreadyReversed = existingAdjustments.some(
+                (a) => a.reversedAdjustmentId !== null && Number(a.reversedAdjustmentId) === Number(target.id)
+            );
+            if (alreadyReversed) {
+                throw new AppError(`Adjustment #${adjustmentId} has already been reversed.`, 409, 'Conflict');
+            }
+
+            const reversal = adjustmentRepository.create({
+                invoice,
+                adjustmentType: 'REVERSAL',
+                calculationMode: 'REVERSAL',
+                amount: roundCurrency(-Math.abs(targetAmount)),
+                reason: trimmedReason,
+                metadata: {
+                    reversedAdjustmentId: Number(target.id),
+                    reversedAdjustmentType: target.adjustmentType,
+                    reversedAmount: targetAmount
+                },
+                reversedAdjustmentId: Number(target.id),
+                appliedByUserId: actor?.id ? Number(actor.id) : null,
+                appliedByUsername: actor?.username || null,
+                createdAt: new Date()
+            });
+
+            const savedReversal = await adjustmentRepository.save(reversal);
+
+            const alreadyPaid = await this.computeAllocatedPaidAmount(allocationRepository, invoice);
+            const currentTotal = parseFloat(invoice.totalAmount.toString());
+            const grossAmount =
+                invoice.grossAmount !== null && invoice.grossAmount !== undefined
+                    ? parseFloat(invoice.grossAmount.toString())
+                    : currentTotal;
+            const discountAmount = parseFloat((invoice.discountAmount || 0).toString());
+
+            const currentAdjustmentSum = roundCurrency(
+                existingAdjustments.reduce((sum, a) => sum + parseFloat(a.amount.toString()), 0)
+            );
+            const nextAdjustmentTotal = Math.max(0, roundCurrency(currentAdjustmentSum - targetAmount));
+
+            const updatedState = computeInvoiceFinancialState({
+                grossAmount,
+                discountAmount,
+                adjustmentAmount: nextAdjustmentTotal,
+                alreadyPaid
+            });
+
+            invoice.grossAmount = updatedState.grossAmount;
+            invoice.discountAmount = updatedState.discountAmount;
+            invoice.adjustmentAmount = updatedState.adjustmentAmount;
+            invoice.totalAmount = updatedState.totalAmount;
+            invoice.amountDue = updatedState.amountDue;
+            invoice.status = updatedState.status;
+
+            const savedInvoice = await invoiceRepository.save(invoice);
+
+            return {
+                reversal: this.mapAdjustmentToResponse(savedReversal, false),
+                invoice: this.mapToInvoiceResponse(savedInvoice)
+            };
+        });
+
+        appCache.del(CACHE_KEYS.LEDGER_SUMMARY);
+        return result;
+    }
+
+    private async computeAllocatedPaidAmount(
+        allocationRepository: ReturnType<typeof AppDataSource.getRepository<PaymentAllocation>>,
+        invoice: Invoice
+    ): Promise<number> {
+        const allocations = await allocationRepository.find({
+            where: { invoice: { id: invoice.id } }
+        });
+
+        if (allocations.length > 0) {
+            return roundCurrency(
+                allocations.reduce((sum, alloc) => sum + parseFloat(alloc.amountAllocated.toString()), 0)
+            );
+        }
+
+        const total = parseFloat(invoice.totalAmount.toString());
+        const due = parseFloat(invoice.amountDue.toString());
+        return Math.max(0, roundCurrency(total - due));
+    }
+
+    private mapAdjustmentToResponse(adjustment: InvoiceAdjustment, reversed: boolean) {
+        return {
+            id: Number(adjustment.id),
+            invoiceId: adjustment.invoice ? Number(adjustment.invoice.id) : null,
+            type: adjustment.adjustmentType,
+            calculationMode: adjustment.calculationMode,
+            amount: parseFloat(adjustment.amount.toString()),
+            reason: adjustment.reason,
+            metadata: adjustment.metadata || null,
+            reversedAdjustmentId:
+                adjustment.reversedAdjustmentId !== null && adjustment.reversedAdjustmentId !== undefined
+                    ? Number(adjustment.reversedAdjustmentId)
+                    : null,
+            reversed,
+            appliedByUserId:
+                adjustment.appliedByUserId !== null && adjustment.appliedByUserId !== undefined
+                    ? Number(adjustment.appliedByUserId)
+                    : null,
+            appliedByUsername: adjustment.appliedByUsername || null,
+            createdAt: adjustment.createdAt
+        };
     }
 
     private mapToResponse(savedInvoice: Invoice, account: Account) {
@@ -604,6 +1013,7 @@ export class BillingService {
             grossAmount,
             discountPercent: Number(savedInvoice.discountPercent || 0),
             discountAmount: parseFloat((savedInvoice.discountAmount || 0).toString()),
+            adjustmentAmount: parseFloat((savedInvoice.adjustmentAmount || 0).toString()),
             totalAmount,
             amountDue: parseFloat(savedInvoice.amountDue.toString()),
             category: savedInvoice.category,
@@ -1012,8 +1422,8 @@ export class BillingService {
                 <h1 class="academy-name">PIONEERS FOOTBALL ACADEMY</h1>
                 <p class="academy-motto">Dedication and Loyalty${centre ? ` — ${centre.name}` : ''}</p>
                 ${centre?.address ? `<p class="academy-contact">${centre.address}</p>` : ''}
-                <p class="academy-contact">Email: info@pioneersfootballacademy.com</p>
-                <p class="academy-contact">Phone: ${centre?.phone || '+234 (0) 803 762 9350'}</p>
+                <p class="academy-contact">Email: pioneersfootballacademy@gmail.com</p>
+                <p class="academy-contact">Phone: ${centre?.phone || '+234 (0) 708 102 7745'}</p>
             </div>
         </div>
 
@@ -1110,6 +1520,7 @@ export class BillingService {
             grossAmount,
             discountPercent: Number(invoice.discountPercent || 0),
             discountAmount: parseFloat((invoice.discountAmount || 0).toString()),
+            adjustmentAmount: parseFloat((invoice.adjustmentAmount || 0).toString()),
             totalAmount,
             amountDue: parseFloat(invoice.amountDue.toString()),
             category: invoice.category,

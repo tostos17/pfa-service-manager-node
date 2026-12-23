@@ -12,6 +12,8 @@ import { Parent } from '../model/Parent';
 import { storageService } from './StorageService';
 import { centreService } from './CentreService';
 import { financialAuditService } from './FinancialAuditService';
+import { billingService, AdjustmentActor } from './BillingService';
+import { parseInitialTuitionAdjustmentFromRequest } from './InvoiceAdjustmentUtils';
 import { appCache, CACHE_KEYS } from '../config/cache';
 import { isCrossCentreRole, getJwtSecret, AuthenticatedUser } from '../middleware/auth';
 import { sessionService } from './SessionService';
@@ -201,7 +203,22 @@ export class AuthService {
         return { token, username: savedUser.username, employeeId, coach };
     }
 
-    async registerPlayer(request: any, fileBuffer?: Buffer, fileName?: string, fileMime?: string) {
+    async registerPlayer(
+        request: any,
+        fileBuffer?: Buffer,
+        fileName?: string,
+        fileMime?: string,
+        options?: { allowInitialTuitionAdjustment?: boolean; actor?: AdjustmentActor }
+    ): Promise<{
+        message: string;
+        player: {
+            id: number;
+            playerId: string;
+            parentId: number | null;
+            centreId: number;
+        };
+        initialTuitionInvoice?: any;
+    }> {
         const userRepository = AppDataSource.getRepository(User);
         const roleRepository = AppDataSource.getRepository(Role);
         const parentRepository = AppDataSource.getRepository(Parent);
@@ -295,7 +312,24 @@ export class AuthService {
         const savedAccount = await AppDataSource.getRepository(Account).save(initialAccount);
 
         // Automatically bill active-phase tuition (with centre fee & child discount applied)
-        await financialAuditService.generateTuitionInvoiceForPlayer(savedAccount, assignedCentre);
+        const generatedTuitionInvoice = await financialAuditService.generateTuitionInvoiceForPlayer(
+            savedAccount,
+            assignedCentre
+        );
+
+        let initialTuitionInvoice: any = null;
+        if (options?.allowInitialTuitionAdjustment && generatedTuitionInvoice) {
+            const initialAdjustment = parseInitialTuitionAdjustmentFromRequest(request);
+            if (initialAdjustment) {
+                const adjusted = await billingService.applyInvoiceAdjustment(
+                    Number(generatedTuitionInvoice.id),
+                    initialAdjustment,
+                    options.actor
+                );
+                initialTuitionInvoice = adjusted.invoice;
+            }
+        }
+
         appCache.del(CACHE_KEYS.LEDGER_SUMMARY);
 
         return {
@@ -305,7 +339,8 @@ export class AuthService {
                 playerId: savedPlayer.playerId,
                 parentId: linkedParent ? Number(linkedParent.id) : null,
                 centreId: Number(assignedCentre.id)
-            }
+            },
+            initialTuitionInvoice
         };
     }
 

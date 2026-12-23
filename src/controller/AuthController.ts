@@ -1,11 +1,17 @@
 import { Response, Router } from 'express';
 import { authService } from '../service/AuthService';
 import { sessionService } from '../service/SessionService';
+import { parseInitialTuitionAdjustmentFromRequest } from '../service/InvoiceAdjustmentUtils';
+import { AppError } from '../error/AppError';
+import jwt from 'jsonwebtoken';
 import multer from 'multer';
 import {
     authenticateJwt,
     AuthenticatedRequest,
-    extractTokenFromRequest
+    AuthenticatedUser,
+    extractTokenFromRequest,
+    getJwtSecret,
+    isCrossCentreRole
 } from '../middleware/auth';
 
 const upload = multer({ storage: multer.memoryStorage() });
@@ -75,13 +81,44 @@ router.post('/register/coach', async (req, res, next) => {
 router.post('/register/player', upload.single('passportPhoto'), async (req, res, next) => {
     try {
         const file = req.file;
+        const requestedAdjustment = parseInitialTuitionAdjustmentFromRequest(req.body);
+        let authorizedActor: { id: number; username: string } | undefined;
+
+        const token = extractTokenFromRequest(req);
+        if (token) {
+            try {
+                const decoded = jwt.verify(token, getJwtSecret()) as AuthenticatedUser;
+                const activeSession = sessionService.validateAndTouchSession(decoded.sid);
+                if (activeSession && isCrossCentreRole(decoded.roles)) {
+                    authorizedActor = { id: Number(decoded.id), username: decoded.username };
+                }
+            } catch {
+                // Ignore invalid/expired token unless an admin-only tuition adjustment was requested
+            }
+        }
+
+        if (requestedAdjustment && !authorizedActor) {
+            throw new AppError(
+                'Only authenticated Admins or Directors may apply an initial tuition adjustment during registration.',
+                403,
+                'Forbidden'
+            );
+        }
+
         const result = await authService.registerPlayer(
             req.body,
             file ? file.buffer : undefined,
             file ? file.originalname : undefined,
-            file ? file.mimetype : undefined
+            file ? file.mimetype : undefined,
+            authorizedActor
+                ? { allowInitialTuitionAdjustment: true, actor: authorizedActor }
+                : undefined
         );
-        return res.status(201).json({ success: true, message: result.message });
+        return res.status(201).json({
+            success: true,
+            body: result.initialTuitionInvoice ? { invoice: result.initialTuitionInvoice } : undefined,
+            message: result.message
+        });
     } catch (err) {
         next(err);
     }

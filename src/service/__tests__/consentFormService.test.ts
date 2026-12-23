@@ -6,9 +6,11 @@ import { Parent } from '../../model/Parent';
 import {
     ConsentFormService,
     DEFAULT_CONSENT_STATEMENT,
+    loadAcademyLogoBase64,
     parseOptionalMediaConsent,
     renderPrintableConsentFormHtml
 } from '../ConsentFormService';
+import { ACADEMY_LOGO_DATA_URI } from '../../assets/academyLogo';
 
 describe('ConsentFormService', () => {
     afterEach(() => {
@@ -224,9 +226,13 @@ describe('ConsentFormService', () => {
 
             const service = new ConsentFormService();
             const dto = await service.getConsentFormById(17);
-            const html = renderPrintableConsentFormHtml(dto, '');
+            const html = renderPrintableConsentFormHtml(dto);
 
             expect(html).toContain('Parental Consent &amp; Child Registration Form');
+            expect(html).toContain(`src="${ACADEMY_LOGO_DATA_URI}"`);
+            expect(html).toContain('class="academy-logo"');
+            expect(html).not.toContain('logo-fallback');
+            expect(loadAcademyLogoBase64()).toBe(ACADEMY_LOGO_DATA_URI);
             expect(html).toContain('PFA-CF-2026-A1B2C3');
             expect(html).toContain('Chidi Emeka Okafor');
             expect(html).toContain('Mrs Ngozi Okafor');
