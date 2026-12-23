@@ -72,7 +72,7 @@ router.post('/parent/verify-key', async (req: Request, res: Response, next: Next
  *
  * Headers: Authorization: Bearer <verificationToken>
  * Body: {
- *   title, firstName, lastName, relationship, email,
+ *   title, firstName, lastName, relationship, email?,
  *   address, occupation, username, password
  * }
  * Returns: { message, parentId }
@@ -91,12 +91,12 @@ router.post('/parent/register', async (req: Request, res: Response, next: NextFu
         // Decode & validate the short-lived verification token
         const { tokenId, phone } = parentOnboardingService.decodeVerificationToken(verificationToken);
 
-        const { title, firstName, lastName, relationship, email, address, occupation, username, password } = req.body;
+        const { firstName, lastName, address, username, password } = req.body;
 
-        if (!firstName || !lastName || !email || !address || !username || !password) {
+        if (!firstName || !lastName || !address || !username || !password) {
             return res.status(400).json({
                 success: false,
-                message: 'Missing required fields: firstName, lastName, email, address, username, password'
+                message: 'Missing required fields: firstName, lastName, address, username, password'
             });
         }
 
