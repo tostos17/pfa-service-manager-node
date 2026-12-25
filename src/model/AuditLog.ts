@@ -11,6 +11,7 @@ export const AUDIT_MODULES = [
     'SECURITY',
     'STAFF',
     'PLAYERS',
+    'PLAYER_CV',
     'PARENTS',
     'ONBOARDING',
     'CONSENT_FORMS',
