@@ -69,8 +69,8 @@ router.post('/public/analytics/track', async (req, res) => {
     }
 });
 
-// Admin & Director Usage Analytics dashboard endpoint
-router.get('/admin/analytics/summary', authenticateJwt, requireRoles(['ADMIN', 'DIRECTOR']), async (req, res, next) => {
+// Admin-only Usage Analytics dashboard endpoint
+router.get('/admin/analytics/summary', authenticateJwt, requireRoles(['ADMIN']), async (req, res, next) => {
     try {
         const days = parseInt((req.query.days as string) || '30', 10);
         const summary = await analyticsService.getSummary(days);

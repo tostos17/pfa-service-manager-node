@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import { staffService } from '../service/StaffService';
-import { authenticateJwt, requireRoles } from '../middleware/auth';
+import { auditLogService } from '../service/AuditLogService';
+import { authenticateJwt, AuthenticatedRequest, requireRoles } from '../middleware/auth';
 
 const router = Router();
 
@@ -33,9 +34,19 @@ router.get('/:id', async (req, res, next) => {
 });
 
 // Create new coach
-router.post('/coach', async (req, res, next) => {
+router.post('/coach', async (req: AuthenticatedRequest, res, next) => {
     try {
         const result = await staffService.createCoach(req.body);
+        void auditLogService.logFromRequest(req, {
+            centreId: req.body?.centreId ? Number(req.body.centreId) : null,
+            module: 'STAFF',
+            action: 'STAFF_COACH_CREATED',
+            targetType: 'Coach',
+            targetId: result?.coach?.id ?? result?.employeeId,
+            targetLabel: `${req.body?.firstName || ''} ${req.body?.lastName || ''}`.trim() || req.body?.username,
+            summary: `Created coach account ${req.body?.username || ''}`.trim(),
+            metadata: { employeeId: result?.employeeId, centreId: req.body?.centreId }
+        });
         return res.status(201).json({
             success: true,
             body: result,
@@ -47,9 +58,19 @@ router.post('/coach', async (req, res, next) => {
 });
 
 // Create new director
-router.post('/director', async (req, res, next) => {
+router.post('/director', async (req: AuthenticatedRequest, res, next) => {
     try {
         const result = await staffService.createDirector(req.body);
+        void auditLogService.logFromRequest(req, {
+            module: 'STAFF',
+            action: 'STAFF_DIRECTOR_CREATED',
+            targetType: 'Director',
+            targetId: result?.director?.id ?? result?.employeeId,
+            targetLabel: `${req.body?.firstName || ''} ${req.body?.lastName || ''}`.trim() || req.body?.username,
+            severity: 'WARNING',
+            summary: `Created director account ${req.body?.username || ''}`.trim(),
+            metadata: { employeeId: result?.employeeId }
+        });
         return res.status(201).json({
             success: true,
             body: result,
@@ -61,10 +82,20 @@ router.post('/director', async (req, res, next) => {
 });
 
 // Update staff details
-router.put('/:id', async (req, res, next) => {
+router.put('/:id', async (req: AuthenticatedRequest, res, next) => {
     try {
         const id = parseInt(req.params.id);
         const result = await staffService.updateStaff(id, req.body);
+        void auditLogService.logFromRequest(req, {
+            centreId: req.body?.centreId ? Number(req.body.centreId) : null,
+            module: 'STAFF',
+            action: 'STAFF_UPDATED',
+            targetType: 'Staff',
+            targetId: id,
+            targetLabel: `${req.body?.firstName || ''} ${req.body?.lastName || ''}`.trim() || result?.username,
+            summary: `Updated staff member #${id}`,
+            metadata: { updatedFields: Object.keys(req.body || {}) }
+        });
         return res.json({
             success: true,
             body: result,
@@ -76,11 +107,21 @@ router.put('/:id', async (req, res, next) => {
 });
 
 // Toggle staff active/enabled status
-router.patch('/:id/status', async (req, res, next) => {
+router.patch('/:id/status', async (req: AuthenticatedRequest, res, next) => {
     try {
         const id = parseInt(req.params.id);
         const { enabled } = req.body;
         const result = await staffService.toggleStaffStatus(id, enabled);
+        void auditLogService.logFromRequest(req, {
+            module: 'STAFF',
+            action: 'STAFF_STATUS_CHANGED',
+            targetType: 'Staff',
+            targetId: id,
+            targetLabel: `Staff #${id}`,
+            severity: 'WARNING',
+            summary: `${result.enabled ? 'Activated' : 'Deactivated'} staff account #${id}`,
+            metadata: { enabled: result.enabled }
+        });
         return res.json({
             success: true,
             body: result,
@@ -92,10 +133,18 @@ router.patch('/:id/status', async (req, res, next) => {
 });
 
 // Deactivate/delete staff member
-router.delete('/:id', async (req, res, next) => {
+router.delete('/:id', async (req: AuthenticatedRequest, res, next) => {
     try {
         const id = parseInt(req.params.id);
         const result = await staffService.deleteStaff(id);
+        void auditLogService.logFromRequest(req, {
+            module: 'STAFF',
+            action: 'STAFF_DEACTIVATED',
+            targetType: 'Staff',
+            targetId: id,
+            severity: 'CRITICAL',
+            summary: `Deactivated/deleted staff account #${id}`
+        });
         return res.json({
             success: true,
             body: result,

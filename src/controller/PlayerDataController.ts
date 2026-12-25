@@ -1,12 +1,13 @@
 import { Router } from 'express';
 import { playerDataService } from '../service/PlayerDataService';
+import { auditLogService } from '../service/AuditLogService';
 import multer from 'multer';
-import { authenticateJwt, requireRoles } from '../middleware/auth';
+import { authenticateJwt, AuthenticatedRequest, requireRoles } from '../middleware/auth';
 
 const upload = multer({ storage: multer.memoryStorage() });
 const router = Router();
 
-router.put('/:playerId/passport', authenticateJwt, upload.single('passportPhoto'), async (req, res, next) => {
+router.put('/:playerId/passport', authenticateJwt, upload.single('passportPhoto'), async (req: AuthenticatedRequest, res, next) => {
     try {
         const file = req.file;
         if (!file) {
@@ -18,6 +19,14 @@ router.put('/:playerId/passport', authenticateJwt, upload.single('passportPhoto'
             file.originalname,
             file.mimetype
         );
+        void auditLogService.logFromRequest(req, {
+            module: 'PLAYERS',
+            action: 'PLAYER_PASSPORT_UPDATED',
+            targetType: 'Player',
+            targetId: req.params.playerId,
+            summary: `Updated passport photo for player ${req.params.playerId}`,
+            metadata: { fileName: file.originalname, mimeType: file.mimetype }
+        });
         return res.send(updatedUrl);
     } catch (err) {
         next(err);
@@ -37,18 +46,28 @@ router.get('/', authenticateJwt, requireRoles(['ADMIN', 'DIRECTOR']), async (req
     }
 });
 
-router.put('/:id/centre', authenticateJwt, requireRoles(['ADMIN', 'DIRECTOR']), async (req, res, next) => {
+router.put('/:id/centre', authenticateJwt, requireRoles(['ADMIN', 'DIRECTOR']), async (req: AuthenticatedRequest, res, next) => {
     try {
         const id = parseInt(req.params.id);
         const { centreId } = req.body;
         const result = await playerDataService.updatePlayerCentre(id, centreId);
+        void auditLogService.logFromRequest(req, {
+            centreId: centreId ? Number(centreId) : null,
+            module: 'PLAYERS',
+            action: 'PLAYER_CENTRE_CHANGED',
+            targetType: 'Player',
+            targetId: id,
+            severity: 'WARNING',
+            summary: `Reassigned player #${id} to centre #${centreId}`,
+            metadata: { centreId }
+        });
         return res.json({ success: true, body: result, message: 'Player centre updated successfully' });
     } catch (err) {
         next(err);
     }
 });
 
-router.put('/:id/discount', authenticateJwt, requireRoles(['ADMIN', 'DIRECTOR']), async (req, res, next) => {
+router.put('/:id/discount', authenticateJwt, requireRoles(['ADMIN', 'DIRECTOR']), async (req: AuthenticatedRequest, res, next) => {
     try {
         const id = parseInt(req.params.id, 10);
         const { discounted, percentDiscount, applyToActiveTermInvoice } = req.body;
@@ -57,17 +76,35 @@ router.put('/:id/discount', authenticateJwt, requireRoles(['ADMIN', 'DIRECTOR'])
             percentDiscount,
             applyToActiveTermInvoice
         });
+        void auditLogService.logFromRequest(req, {
+            module: 'FINANCE',
+            action: 'PLAYER_DISCOUNT_UPDATED',
+            targetType: 'Player',
+            targetId: id,
+            severity: 'WARNING',
+            summary: `Updated tuition discount for player #${id} (${discounted ? `${percentDiscount}%` : 'Disabled'})`,
+            metadata: { discounted, percentDiscount, applyToActiveTermInvoice }
+        });
         return res.json({ success: true, body: result, message: 'Player discount updated successfully' });
     } catch (err) {
         next(err);
     }
 });
 
-router.put('/:id/status', authenticateJwt, requireRoles(['ADMIN']), async (req, res, next) => {
+router.put('/:id/status', authenticateJwt, requireRoles(['ADMIN']), async (req: AuthenticatedRequest, res, next) => {
     try {
         const id = parseInt(req.params.id);
         const { status } = req.body;
         const result = await playerDataService.updatePlayerStatus(id, status);
+        void auditLogService.logFromRequest(req, {
+            module: 'PLAYERS',
+            action: 'PLAYER_STATUS_CHANGED',
+            targetType: 'Player',
+            targetId: id,
+            severity: 'WARNING',
+            summary: `Changed status of player #${id} to ${status}`,
+            metadata: { status }
+        });
         return res.json({ success: true, body: result, message: 'Player status updated successfully' });
     } catch (err) {
         next(err);

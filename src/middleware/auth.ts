@@ -1,6 +1,7 @@
 import { Request, Response, NextFunction } from 'express';
 import jwt from 'jsonwebtoken';
 import { sessionService } from '../service/SessionService';
+import { auditLogService } from '../service/AuditLogService';
 
 export interface AuthenticatedUser {
     id: number;
@@ -95,6 +96,17 @@ export const requireRoles = (allowedRoles: string[]) => {
         });
 
         if (!hasRole) {
+            void auditLogService.logFromRequest(req, {
+                module: 'SECURITY',
+                action: 'ACCESS_DENIED',
+                status: 'FAILURE',
+                severity: 'WARNING',
+                summary: `Access denied for ${req.user.username} on ${req.method} ${req.originalUrl || req.url}`,
+                metadata: {
+                    requiredRoles: allowedRoles,
+                    userRoles: req.user.roles
+                }
+            });
             return res.status(403).json({ success: false, error: 'Forbidden', message: 'Insufficient permissions' });
         }
 

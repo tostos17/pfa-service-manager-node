@@ -1,5 +1,6 @@
 import { Router } from 'express';
 import { trainingService } from '../service/TrainingService';
+import { auditLogService } from '../service/AuditLogService';
 import { AppDataSource } from '../config/database';
 import { Coach } from '../model/Coach';
 import { TrainingSession } from '../model/TrainingSession';
@@ -32,6 +33,16 @@ router.post('/', authenticateJwt, requireRoles(['ADMIN', 'DIRECTOR', 'COACH']), 
         const isCrossCentre = isCrossCentreRole(req.user?.roles);
         const coachCentreId = await resolveCoachCentreId(req);
         const result = await trainingService.createSession(req.body, { isCrossCentre, coachCentreId });
+        void auditLogService.logFromRequest(req, {
+            centreId: result?.centreId ?? coachCentreId,
+            module: 'TRAINING',
+            action: 'TRAINING_SESSION_CREATED',
+            targetType: 'TrainingSession',
+            targetId: result?.id,
+            targetLabel: result?.theme || req.body?.theme,
+            summary: `Scheduled training session '${result?.theme || req.body?.theme || ''}'`.trim(),
+            metadata: { date: req.body?.date, scope: req.body?.scope, centreId: result?.centreId ?? req.body?.centreId }
+        });
         return res.status(201).json({ success: true, body: result, message: 'Training session scheduled successfully' });
     } catch (err) {
         next(err);
@@ -117,6 +128,16 @@ router.post('/:id/attendance', authenticateJwt, requireRoles(['ADMIN', 'DIRECTOR
 
         const { records, endSession } = req.body;
         const result = await trainingService.submitAttendance(id, records || [], { endSession: Boolean(endSession) });
+        void auditLogService.logFromRequest(req, {
+            centreId: session.centre?.id ? Number(session.centre.id) : coachCentreId,
+            module: 'ATTENDANCE',
+            action: 'TRAINING_ATTENDANCE_RECORDED',
+            targetType: 'TrainingSession',
+            targetId: id,
+            targetLabel: session.theme || `Session #${id}`,
+            summary: `Recorded attendance for training session #${id} (${Array.isArray(records) ? records.length : 0} entries)`,
+            metadata: { recordCount: Array.isArray(records) ? records.length : 0, endSession: Boolean(endSession), postSessionEdit: isEnded }
+        });
         return res.json({ success: true, body: result, message: 'Attendance records logged successfully' });
     } catch (err) {
         next(err);
@@ -143,6 +164,16 @@ router.post('/:id/end', authenticateJwt, requireRoles(['ADMIN', 'DIRECTOR', 'COA
 
         const { markUnrecordedAsAbsent } = req.body;
         const result = await trainingService.endSession(id, { markUnrecordedAsAbsent: Boolean(markUnrecordedAsAbsent) });
+        void auditLogService.logFromRequest(req, {
+            centreId: session.centre?.id ? Number(session.centre.id) : coachCentreId,
+            module: 'TRAINING',
+            action: 'TRAINING_SESSION_ENDED',
+            targetType: 'TrainingSession',
+            targetId: id,
+            targetLabel: session.theme || `Session #${id}`,
+            summary: `Concluded training session #${id}`,
+            metadata: { markUnrecordedAsAbsent: Boolean(markUnrecordedAsAbsent) }
+        });
         return res.json({ success: true, body: result, message: 'Training session concluded successfully' });
     } catch (err) {
         next(err);

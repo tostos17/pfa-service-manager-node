@@ -48,6 +48,7 @@ import { PlayerAssessment } from '../model/PlayerAssessment';
 import { PlayerPhysicalRecord } from '../model/PlayerPhysicalRecord';
 import { ParentTestimonial } from '../model/ParentTestimonial';
 import { ChildConsentForm } from '../model/ChildConsentForm';
+import { AuditLog } from '../model/AuditLog';
 
 import { DataSourceOptions } from 'typeorm';
 
@@ -59,7 +60,7 @@ const entities = [
     Match, MatchEvent, MatchStateEvent, FreekickEvent, CardEvent, CornerEvent, MatchActionEvent,
     Goal, Substitution, MatchPhoto, MatchVideo, TrainingSession, TrainingAttendance,
     ParentOnboardingToken, Centre, PlayerAssessment, PlayerPhysicalRecord, ParentTestimonial,
-    ChildConsentForm
+    ChildConsentForm, AuditLog
 ];
 
 const connectionOptions: DataSourceOptions = process.env.DATABASE_URL

@@ -1,5 +1,6 @@
 import { Router } from 'express';
 import { portalService } from '../service/PortalService';
+import { auditLogService } from '../service/AuditLogService';
 import { authenticateJwt, requireRoles } from '../middleware/auth';
 import multer from 'multer';
 
@@ -62,6 +63,20 @@ router.post(
                       }
                     : undefined
             );
+            void auditLogService.logFromRequest(req, {
+                centreId: req.body?.centreId ? Number(req.body.centreId) : null,
+                module: 'PLAYERS',
+                action: 'CHILD_REGISTERED_BY_PARENT',
+                targetType: 'Player',
+                targetId: result.id,
+                targetLabel: `${req.body?.firstName || ''} ${req.body?.lastName || ''}`.trim() || req.body?.username,
+                summary: `Parent ${req.user?.username || parentUserId} registered child ${req.body?.firstName || ''} ${req.body?.lastName || ''}`.trim(),
+                metadata: {
+                    playerId: result.playerId,
+                    consentFormId: result.consentFormId,
+                    consentFormReference: result.consentFormReference
+                }
+            });
             return res.status(201).json({
                 success: true,
                 message: result.message,

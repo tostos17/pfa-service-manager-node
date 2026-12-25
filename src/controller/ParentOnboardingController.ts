@@ -1,5 +1,6 @@
 import { Router, Request, Response, NextFunction } from 'express';
 import { parentOnboardingService } from '../service/ParentOnboardingService';
+import { auditLogService } from '../service/AuditLogService';
 import { authenticateJwt, requireRoles, AuthenticatedRequest } from '../middleware/auth';
 
 const router = Router();
@@ -26,6 +27,14 @@ router.post(
             }
             const directorUserId = req.user!.id;
             const result = await parentOnboardingService.generateAccessKey(phone, directorUserId);
+            void auditLogService.logFromRequest(req, {
+                module: 'ONBOARDING',
+                action: 'ONBOARDING_KEY_GENERATED',
+                targetType: 'ParentOnboardingToken',
+                targetLabel: result.phone,
+                summary: `Generated parent onboarding access key for phone ${result.phone}`,
+                metadata: { phone: result.phone, expiresAt: result.expiresAt }
+            });
             return res.status(201).json({
                 success: true,
                 message: `Access key generated for ${result.phone}. Share it securely with the parent/guardian.`,
@@ -55,12 +64,31 @@ router.post('/parent/verify-key', async (req: Request, res: Response, next: Next
             });
         }
         const result = await parentOnboardingService.verifyAccessKey(phone, accessKey);
+        void auditLogService.logFromRequest(req, {
+            actorOverride: { username: phone, roles: ['ANONYMOUS'] },
+            module: 'ONBOARDING',
+            action: 'ONBOARDING_KEY_VERIFIED',
+            targetType: 'ParentOnboardingToken',
+            targetLabel: phone,
+            summary: `Parent onboarding access key verified for phone ${phone}`
+        });
         return res.json({
             success: true,
             message: 'Access key verified. You may now proceed to complete your registration.',
             body: result
         });
-    } catch (err) {
+    } catch (err: any) {
+        void auditLogService.logFromRequest(req, {
+            actorOverride: { username: req.body?.phone || null, roles: ['ANONYMOUS'] },
+            module: 'ONBOARDING',
+            action: 'ONBOARDING_KEY_VERIFY_FAILED',
+            targetType: 'ParentOnboardingToken',
+            targetLabel: req.body?.phone || null,
+            status: 'FAILURE',
+            severity: 'WARNING',
+            summary: `Failed parent onboarding access key verification for phone ${req.body?.phone || 'unknown'}`,
+            metadata: { reason: err?.message }
+        });
         next(err);
     }
 });
@@ -101,6 +129,20 @@ router.post('/parent/register', async (req: Request, res: Response, next: NextFu
         }
 
         const result = await parentOnboardingService.completeRegistration(tokenId, phone, req.body);
+        void auditLogService.logFromRequest(req, {
+            actorOverride: {
+                id: result.parentId ?? null,
+                username,
+                roles: ['PARENT']
+            },
+            module: 'ONBOARDING',
+            action: 'ONBOARDING_REGISTRATION_COMPLETED',
+            targetType: 'Parent',
+            targetId: result.parentId,
+            targetLabel: `${firstName} ${lastName}`.trim(),
+            summary: `Parent ${firstName} ${lastName} (${username}) completed self-onboarding registration`,
+            metadata: { phone, email: req.body?.email ?? null }
+        });
         return res.status(201).json({
             success: true,
             message: result.message,

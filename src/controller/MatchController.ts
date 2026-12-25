@@ -2,8 +2,9 @@ import { Router } from 'express';
 import { matchService } from '../service/MatchService';
 import { categoryService } from '../service/CategoryService';
 import { storageService } from '../service/StorageService';
+import { auditLogService } from '../service/AuditLogService';
 import multer from 'multer';
-import { authenticateJwt } from '../middleware/auth';
+import { authenticateJwt, AuthenticatedRequest } from '../middleware/auth';
 import { AppDataSource } from '../config/database';
 import { Match } from '../model/Match';
 import { MatchPhoto } from '../model/MatchPhoto';
@@ -13,10 +14,19 @@ const upload = multer({ storage: multer.memoryStorage() });
 const router = Router();
 
 // Base CRUD & Queries
-router.post('/', authenticateJwt, async (req, res, next) => {
+router.post('/', authenticateJwt, async (req: AuthenticatedRequest, res, next) => {
     try {
         const { categoryId, ...matchData } = req.body;
         const savedMatch = await matchService.createMatch(matchData, categoryId ? parseInt(categoryId) : undefined);
+        void auditLogService.logFromRequest(req, {
+            module: 'MATCHES',
+            action: 'MATCH_CREATED',
+            targetType: 'Match',
+            targetId: savedMatch.id,
+            targetLabel: savedMatch.opponentName,
+            summary: `Created match fixture vs ${savedMatch.opponentName} (${savedMatch.date || ''})`.trim(),
+            metadata: { venue: savedMatch.venue, type: savedMatch.type, categoryId }
+        });
         return res.json(mapToResponseDto(savedMatch));
     } catch (err) {
         next(err);
@@ -59,36 +69,18 @@ router.get('/:id(\\d+)', async (req, res, next) => {
     }
 });
 
-router.put('/:id(\\d+)', authenticateJwt, async (req, res, next) => {
+router.put('/:id(\\d+)', authenticateJwt, async (req: AuthenticatedRequest, res, next) => {
     try {
         const { categoryId, ...matchData } = req.body;
         const id = parseInt(req.params.id);
         const match = await matchService.createMatch({ id, ...matchData }, categoryId ? parseInt(categoryId) : undefined);
-        return res.json(mapToResponseDto(match));
-    } catch (err) {
-        next(err);
-    }
-});
-
-// Match Lifecycle Actions
-router.post('/:id/start', authenticateJwt, async (req, res, next) => {
-    try {
-        const match = await matchService.startMatch(parseInt(req.params.id));
-        return res.json(mapToResponseDto(match));
-    } catch (err) {
-        next(err);
-    }
-});
-
-router.post('/:id/finalize', authenticateJwt, async (req, res, next) => {
-    try {
-        const { homeTeamScore, awayTeamScore, halfDuration, homeTeamPenaltyScore, awayTeamPenaltyScore } = req.body || {};
-        const match = await matchService.finalizeOfflineMatch(parseInt(req.params.id, 10), {
-            homeTeamScore,
-            awayTeamScore,
-            halfDuration,
-            homeTeamPenaltyScore,
-            awayTeamPenaltyScore
+        void auditLogService.logFromRequest(req, {
+            module: 'MATCHES',
+            action: 'MATCH_UPDATED',
+            targetType: 'Match',
+            targetId: id,
+            targetLabel: match.opponentName,
+            summary: `Updated match #${id} vs ${match.opponentName}`
         });
         return res.json(mapToResponseDto(match));
     } catch (err) {
@@ -96,18 +88,83 @@ router.post('/:id/finalize', authenticateJwt, async (req, res, next) => {
     }
 });
 
-router.post('/:id/end', authenticateJwt, async (req, res, next) => {
+// Match Lifecycle Actions
+router.post('/:id/start', authenticateJwt, async (req: AuthenticatedRequest, res, next) => {
     try {
-        const match = await matchService.endMatch(parseInt(req.params.id));
+        const id = parseInt(req.params.id);
+        const match = await matchService.startMatch(id);
+        void auditLogService.logFromRequest(req, {
+            module: 'MATCHES',
+            action: 'MATCH_STARTED',
+            targetType: 'Match',
+            targetId: id,
+            targetLabel: match.opponentName,
+            summary: `Started match #${id} vs ${match.opponentName}`
+        });
         return res.json(mapToResponseDto(match));
     } catch (err) {
         next(err);
     }
 });
 
-router.post('/:id/cancel', authenticateJwt, async (req, res, next) => {
+router.post('/:id/finalize', authenticateJwt, async (req: AuthenticatedRequest, res, next) => {
     try {
-        const match = await matchService.cancelMatch(parseInt(req.params.id));
+        const id = parseInt(req.params.id, 10);
+        const { homeTeamScore, awayTeamScore, halfDuration, homeTeamPenaltyScore, awayTeamPenaltyScore } = req.body || {};
+        const match = await matchService.finalizeOfflineMatch(id, {
+            homeTeamScore,
+            awayTeamScore,
+            halfDuration,
+            homeTeamPenaltyScore,
+            awayTeamPenaltyScore
+        });
+        void auditLogService.logFromRequest(req, {
+            module: 'MATCHES',
+            action: 'MATCH_FINALIZED',
+            targetType: 'Match',
+            targetId: id,
+            targetLabel: match.opponentName,
+            summary: `Finalized offline match #${id} vs ${match.opponentName} (${match.homeTeamScore}-${match.awayTeamScore})`,
+            metadata: { homeTeamScore: match.homeTeamScore, awayTeamScore: match.awayTeamScore, homeTeamPenaltyScore, awayTeamPenaltyScore }
+        });
+        return res.json(mapToResponseDto(match));
+    } catch (err) {
+        next(err);
+    }
+});
+
+router.post('/:id/end', authenticateJwt, async (req: AuthenticatedRequest, res, next) => {
+    try {
+        const id = parseInt(req.params.id);
+        const match = await matchService.endMatch(id);
+        void auditLogService.logFromRequest(req, {
+            module: 'MATCHES',
+            action: 'MATCH_ENDED',
+            targetType: 'Match',
+            targetId: id,
+            targetLabel: match.opponentName,
+            summary: `Ended match #${id} vs ${match.opponentName} (${match.homeTeamScore}-${match.awayTeamScore})`,
+            metadata: { homeTeamScore: match.homeTeamScore, awayTeamScore: match.awayTeamScore }
+        });
+        return res.json(mapToResponseDto(match));
+    } catch (err) {
+        next(err);
+    }
+});
+
+router.post('/:id/cancel', authenticateJwt, async (req: AuthenticatedRequest, res, next) => {
+    try {
+        const id = parseInt(req.params.id);
+        const match = await matchService.cancelMatch(id);
+        void auditLogService.logFromRequest(req, {
+            module: 'MATCHES',
+            action: 'MATCH_CANCELLED',
+            targetType: 'Match',
+            targetId: id,
+            targetLabel: match.opponentName,
+            severity: 'WARNING',
+            summary: `Cancelled match #${id} vs ${match.opponentName}`
+        });
         return res.json(mapToResponseDto(match));
     } catch (err) {
         next(err);
@@ -115,18 +172,29 @@ router.post('/:id/cancel', authenticateJwt, async (req, res, next) => {
 });
 
 // Lineup and Match Events Management
-router.put('/:id/lineup', authenticateJwt, async (req, res, next) => {
+router.put('/:id/lineup', authenticateJwt, async (req: AuthenticatedRequest, res, next) => {
     try {
+        const id = parseInt(req.params.id);
         const playerIds = (req.body || []).map((pid: any) => parseInt(pid));
-        const match = await matchService.updateStartingLineup(parseInt(req.params.id), playerIds);
+        const match = await matchService.updateStartingLineup(id, playerIds);
+        void auditLogService.logFromRequest(req, {
+            module: 'MATCHES',
+            action: 'MATCH_LINEUP_UPDATED',
+            targetType: 'Match',
+            targetId: id,
+            targetLabel: match.opponentName,
+            summary: `Updated starting lineup for match #${id} (${playerIds.length} players)`,
+            metadata: { playerIds }
+        });
         return res.json(mapToResponseDto(match));
     } catch (err) {
         next(err);
     }
 });
 
-router.post('/:id/goals', authenticateJwt, async (req, res, next) => {
+router.post('/:id/goals', authenticateJwt, async (req: AuthenticatedRequest, res, next) => {
     try {
+        const matchId = parseInt(req.params.id, 10);
         const scorerPlayerId = parseInt((req.query.scorerPlayerId || req.body.scorerPlayerId) as string, 10);
         const rawAssistId = req.query.assistPlayerId ?? req.body.assistPlayerId;
         const parsedAssistId =
@@ -136,38 +204,74 @@ router.post('/:id/goals', authenticateJwt, async (req, res, next) => {
         const assistPlayerId = !isNaN(parsedAssistId) && parsedAssistId > 0 ? parsedAssistId : undefined;
         const rawUpdateScore = req.query.updateScore ?? req.body.updateScore;
         const updateScore = rawUpdateScore === undefined ? true : rawUpdateScore === true || String(rawUpdateScore).toLowerCase() === 'true';
-        await matchService.recordGoal(parseInt(req.params.id, 10), req.body, scorerPlayerId, assistPlayerId, updateScore);
+        await matchService.recordGoal(matchId, req.body, scorerPlayerId, assistPlayerId, updateScore);
+        void auditLogService.logFromRequest(req, {
+            module: 'MATCHES',
+            action: 'MATCH_GOAL_RECORDED',
+            targetType: 'Match',
+            targetId: matchId,
+            summary: `Recorded goal in match #${matchId}`,
+            metadata: { scorerPlayerId, assistPlayerId, matchTime: req.body?.matchTime, updateScore }
+        });
         return res.sendStatus(200);
     } catch (err) {
         next(err);
     }
 });
 
-router.post('/:id/substitutions', authenticateJwt, async (req, res, next) => {
+router.post('/:id/substitutions', authenticateJwt, async (req: AuthenticatedRequest, res, next) => {
     try {
+        const matchId = parseInt(req.params.id);
         const playerInId = parseInt(req.query.playerInId as string);
         const playerOutId = parseInt(req.query.playerOutId as string);
-        await matchService.recordSubstitution(parseInt(req.params.id), req.body, playerInId, playerOutId);
+        await matchService.recordSubstitution(matchId, req.body, playerInId, playerOutId);
+        void auditLogService.logFromRequest(req, {
+            module: 'MATCHES',
+            action: 'MATCH_SUBSTITUTION_RECORDED',
+            targetType: 'Match',
+            targetId: matchId,
+            summary: `Recorded substitution in match #${matchId} (in #${playerInId}, out #${playerOutId})`,
+            metadata: { playerInId, playerOutId }
+        });
         return res.sendStatus(200);
     } catch (err) {
         next(err);
     }
 });
 
-router.post('/:id/generic-events', authenticateJwt, async (req, res, next) => {
+router.post('/:id/generic-events', authenticateJwt, async (req: AuthenticatedRequest, res, next) => {
     try {
-        await matchService.recordGenericEvent(parseInt(req.params.id), req.body);
+        const matchId = parseInt(req.params.id);
+        await matchService.recordGenericEvent(matchId, req.body);
+        void auditLogService.logFromRequest(req, {
+            module: 'MATCHES',
+            action: 'MATCH_GENERIC_EVENT_RECORDED',
+            targetType: 'Match',
+            targetId: matchId,
+            summary: `Recorded match event in match #${matchId}`,
+            metadata: req.body
+        });
         return res.sendStatus(200);
     } catch (err) {
         next(err);
     }
 });
 
-router.post('/:id/penalty-shootout', authenticateJwt, async (req, res, next) => {
+router.post('/:id/penalty-shootout', authenticateJwt, async (req: AuthenticatedRequest, res, next) => {
     try {
+        const matchId = parseInt(req.params.id, 10);
         const homePenalties = parseInt((req.query.homePenalties ?? req.body?.homePenalties) as string, 10);
         const awayPenalties = parseInt((req.query.awayPenalties ?? req.body?.awayPenalties) as string, 10);
-        const match = await matchService.recordPenaltyScore(parseInt(req.params.id, 10), homePenalties, awayPenalties);
+        const match = await matchService.recordPenaltyScore(matchId, homePenalties, awayPenalties);
+        void auditLogService.logFromRequest(req, {
+            module: 'MATCHES',
+            action: 'MATCH_PENALTY_SHOOTOUT_RECORDED',
+            targetType: 'Match',
+            targetId: matchId,
+            targetLabel: match.opponentName,
+            summary: `Recorded penalty shootout for match #${matchId} (${homePenalties}-${awayPenalties})`,
+            metadata: { homePenalties, awayPenalties }
+        });
         return res.json(mapToResponseDto(match));
     } catch (err) {
         next(err);
@@ -175,7 +279,7 @@ router.post('/:id/penalty-shootout', authenticateJwt, async (req, res, next) => 
 });
 
 // Media Management
-router.post('/:matchId/media', authenticateJwt, upload.single('file'), async (req, res, next) => {
+router.post('/:matchId/media', authenticateJwt, upload.single('file'), async (req: AuthenticatedRequest, res, next) => {
     try {
         const matchId = parseInt(req.params.matchId);
         const mediaType = req.body.type || req.query.type;
@@ -200,6 +304,15 @@ router.post('/:matchId/media', authenticateJwt, upload.single('file'), async (re
         }
 
         const updatedMatch = await matchService.getMatchById(matchId);
+        void auditLogService.logFromRequest(req, {
+            module: 'MATCHES',
+            action: 'MATCH_MEDIA_UPLOADED',
+            targetType: 'Match',
+            targetId: matchId,
+            targetLabel: match.opponentName,
+            summary: `Uploaded ${String(mediaType || 'photo').toLowerCase()} media to match #${matchId}`,
+            metadata: { mediaType: String(mediaType || 'photo').toLowerCase(), fileName: file.originalname }
+        });
         return res.json(mapToResponseDto(updatedMatch));
     } catch (err) {
         next(err);
@@ -215,16 +328,27 @@ router.get('/:id/timeline', async (req, res, next) => {
     }
 });
 
-router.delete('/:id/timeline/:source/:eventId', authenticateJwt, async (req, res, next) => {
+router.delete('/:id/timeline/:source/:eventId', authenticateJwt, async (req: AuthenticatedRequest, res, next) => {
     try {
+        const matchId = parseInt(req.params.id, 10);
+        const eventId = parseInt(req.params.eventId, 10);
         const rawUpdateScore = req.query.updateScore ?? req.body?.updateScore;
         const updateScore = rawUpdateScore === true || String(rawUpdateScore).toLowerCase() === 'true';
         const match = await matchService.deleteMatchTimelineItem(
-            parseInt(req.params.id, 10),
+            matchId,
             req.params.source,
-            parseInt(req.params.eventId, 10),
+            eventId,
             updateScore
         );
+        void auditLogService.logFromRequest(req, {
+            module: 'MATCHES',
+            action: 'MATCH_TIMELINE_EVENT_DELETED',
+            targetType: 'Match',
+            targetId: matchId,
+            severity: 'WARNING',
+            summary: `Deleted ${req.params.source} event #${eventId} from match #${matchId}`,
+            metadata: { source: req.params.source, eventId, updateScore }
+        });
         return res.json(mapToResponseDto(match));
     } catch (err) {
         next(err);
@@ -249,22 +373,32 @@ router.get('/:id/lineup/active', async (req, res, next) => {
     }
 });
 
-router.post('/:id/cards', authenticateJwt, async (req, res, next) => {
+router.post('/:id/cards', authenticateJwt, async (req: AuthenticatedRequest, res, next) => {
     try {
+        const matchId = parseInt(req.params.id);
         const cardType = (req.body.cardType || req.query.cardType) as string;
         const playerId = req.query.playerId ? parseInt(req.query.playerId as string) : undefined;
         const team = (req.body.team || req.query.team) as string;
         const matchTime = (req.body.matchTime || req.query.matchTime) as string;
 
-        await matchService.recordCard(parseInt(req.params.id), cardType, playerId, team, matchTime);
+        await matchService.recordCard(matchId, cardType, playerId, team, matchTime);
+        void auditLogService.logFromRequest(req, {
+            module: 'MATCHES',
+            action: 'MATCH_CARD_RECORDED',
+            targetType: 'Match',
+            targetId: matchId,
+            summary: `Recorded ${cardType} card in match #${matchId}`,
+            metadata: { cardType, playerId, team, matchTime }
+        });
         return res.sendStatus(200);
     } catch (err) {
         next(err);
     }
 });
 
-router.post('/:id/corners', authenticateJwt, async (req, res, next) => {
+router.post('/:id/corners', authenticateJwt, async (req: AuthenticatedRequest, res, next) => {
     try {
+        const matchId = parseInt(req.params.id);
         const team = (req.body.team || req.query.team) as string;
         const matchTime = (req.body.matchTime || req.query.matchTime) as string;
         const rawTakerId =
@@ -274,15 +408,24 @@ router.post('/:id/corners', authenticateJwt, async (req, res, next) => {
                 ? parseInt(String(rawTakerId), 10)
                 : undefined;
 
-        await matchService.recordCorner(parseInt(req.params.id), team, matchTime, takerPlayerId);
+        await matchService.recordCorner(matchId, team, matchTime, takerPlayerId);
+        void auditLogService.logFromRequest(req, {
+            module: 'MATCHES',
+            action: 'MATCH_CORNER_RECORDED',
+            targetType: 'Match',
+            targetId: matchId,
+            summary: `Recorded corner kick for ${team} in match #${matchId}`,
+            metadata: { team, matchTime, takerPlayerId }
+        });
         return res.sendStatus(200);
     } catch (err) {
         next(err);
     }
 });
 
-router.post('/:id/events', authenticateJwt, async (req, res, next) => {
+router.post('/:id/events', authenticateJwt, async (req: AuthenticatedRequest, res, next) => {
     try {
+        const matchId = parseInt(req.params.id);
         const eventType = (req.body.eventType || req.query.eventType || req.body.actionType || req.query.actionType) as string;
         const team = (req.body.team || req.query.team || 'HOME') as string;
         const matchTime = (req.body.matchTime || req.query.matchTime || '0') as string;
@@ -292,65 +435,119 @@ router.post('/:id/events', authenticateJwt, async (req, res, next) => {
                 ? parseInt(String(rawPlayerId), 10)
                 : undefined;
 
-        await matchService.recordActionEvent(parseInt(req.params.id), eventType, team, matchTime, playerId);
+        await matchService.recordActionEvent(matchId, eventType, team, matchTime, playerId);
+        void auditLogService.logFromRequest(req, {
+            module: 'MATCHES',
+            action: 'MATCH_ACTION_EVENT_RECORDED',
+            targetType: 'Match',
+            targetId: matchId,
+            summary: `Recorded ${eventType} event in match #${matchId}`,
+            metadata: { eventType, team, matchTime, playerId }
+        });
         return res.sendStatus(200);
     } catch (err) {
         next(err);
     }
 });
 
-router.post('/:id/freekicks', authenticateJwt, async (req, res, next) => {
+router.post('/:id/freekicks', authenticateJwt, async (req: AuthenticatedRequest, res, next) => {
     try {
+        const matchId = parseInt(req.params.id);
         const team = (req.body.team || req.query.team) as string;
         const matchTime = (req.body.matchTime || req.query.matchTime) as string;
         const takerPlayerId = req.query.takerPlayerId ? parseInt(req.query.takerPlayerId as string) : undefined;
 
-        await matchService.recordFreekick(parseInt(req.params.id), team, matchTime, takerPlayerId);
+        await matchService.recordFreekick(matchId, team, matchTime, takerPlayerId);
+        void auditLogService.logFromRequest(req, {
+            module: 'MATCHES',
+            action: 'MATCH_FREEKICK_RECORDED',
+            targetType: 'Match',
+            targetId: matchId,
+            summary: `Recorded freekick for ${team} in match #${matchId}`,
+            metadata: { team, matchTime, takerPlayerId }
+        });
         return res.sendStatus(200);
     } catch (err) {
         next(err);
     }
 });
 
-router.put('/:id/half-duration', authenticateJwt, async (req, res, next) => {
+router.put('/:id/half-duration', authenticateJwt, async (req: AuthenticatedRequest, res, next) => {
     try {
+        const matchId = parseInt(req.params.id);
         const duration = parseInt((req.body.duration || req.query.duration) as string);
-        const match = await matchService.updateHalfDuration(parseInt(req.params.id), duration);
+        const match = await matchService.updateHalfDuration(matchId, duration);
+        void auditLogService.logFromRequest(req, {
+            module: 'MATCHES',
+            action: 'MATCH_HALF_DURATION_UPDATED',
+            targetType: 'Match',
+            targetId: matchId,
+            summary: `Updated half duration for match #${matchId} to ${duration} mins`,
+            metadata: { duration }
+        });
         return res.json(mapToResponseDto(match));
     } catch (err) {
         next(err);
     }
 });
 
-router.post('/:id/halftime', authenticateJwt, async (req, res, next) => {
+router.post('/:id/halftime', authenticateJwt, async (req: AuthenticatedRequest, res, next) => {
     try {
-        const match = await matchService.transitionToHalftime(parseInt(req.params.id));
+        const matchId = parseInt(req.params.id);
+        const match = await matchService.transitionToHalftime(matchId);
+        void auditLogService.logFromRequest(req, {
+            module: 'MATCHES',
+            action: 'MATCH_HALFTIME',
+            targetType: 'Match',
+            targetId: matchId,
+            targetLabel: match.opponentName,
+            summary: `Transitioned match #${matchId} to halftime`
+        });
         return res.json(mapToResponseDto(match));
     } catch (err) {
         next(err);
     }
 });
 
-router.post('/:id/start-second-half', authenticateJwt, async (req, res, next) => {
+router.post('/:id/start-second-half', authenticateJwt, async (req: AuthenticatedRequest, res, next) => {
     try {
-        const match = await matchService.startSecondHalf(parseInt(req.params.id));
+        const matchId = parseInt(req.params.id);
+        const match = await matchService.startSecondHalf(matchId);
+        void auditLogService.logFromRequest(req, {
+            module: 'MATCHES',
+            action: 'MATCH_SECOND_HALF_STARTED',
+            targetType: 'Match',
+            targetId: matchId,
+            targetLabel: match.opponentName,
+            summary: `Started second half of match #${matchId}`
+        });
         return res.json(mapToResponseDto(match));
     } catch (err) {
         next(err);
     }
 });
 
-router.put('/:id/score', authenticateJwt, async (req, res, next) => {
+router.put('/:id/score', authenticateJwt, async (req: AuthenticatedRequest, res, next) => {
     try {
+        const matchId = parseInt(req.params.id);
         const { homeTeamScore, awayTeamScore, matchTime, logEvent } = req.body;
         const shouldLogEvent = logEvent === undefined ? true : logEvent === true || String(logEvent).toLowerCase() === 'true';
         const match = await matchService.updateMatchScore(
-            parseInt(req.params.id), 
+            matchId, 
             parseInt(homeTeamScore), 
             parseInt(awayTeamScore),
             matchTime,
             shouldLogEvent
         );
+        void auditLogService.logFromRequest(req, {
+            module: 'MATCHES',
+            action: 'MATCH_SCORE_UPDATED',
+            targetType: 'Match',
+            targetId: matchId,
+            targetLabel: match.opponentName,
+            summary: `Updated score for match #${matchId} to ${homeTeamScore}-${awayTeamScore}`,
+            metadata: { homeTeamScore, awayTeamScore, matchTime }
+        });
         return res.json(mapToResponseDto(match));
     } catch (err) {
         next(err);

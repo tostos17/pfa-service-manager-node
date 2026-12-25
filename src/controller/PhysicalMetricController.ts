@@ -1,5 +1,6 @@
 import { Router } from 'express';
 import { physicalMetricService } from '../service/PhysicalMetricService';
+import { auditLogService } from '../service/AuditLogService';
 import { AppDataSource } from '../config/database';
 import { Coach } from '../model/Coach';
 import { authenticateJwt, requireRoles, AuthenticatedRequest, isCrossCentreRole } from '../middleware/auth';
@@ -126,6 +127,21 @@ router.post(
                 userId: req.user?.id,
                 coachCentreId
             });
+            void auditLogService.logFromRequest(req, {
+                centreId: coachCentreId ?? (result?.centreId ? Number(result.centreId) : null),
+                module: 'PHYSICAL_METRICS',
+                action: 'PHYSICAL_METRIC_CREATED',
+                targetType: 'PlayerPhysicalRecord',
+                targetId: result?.id,
+                targetLabel: result?.playerName || req.body?.playerId,
+                summary: `Recorded physical measurement for ${result?.playerName || `player ${req.body?.playerId || ''}`}`.trim(),
+                metadata: {
+                    recordedDate: req.body?.recordedDate,
+                    heightCm: req.body?.heightCm,
+                    weightKg: req.body?.weightKg,
+                    sprintSpeed: req.body?.sprintSpeed ?? req.body?.speed
+                }
+            });
             return res.status(201).json({
                 success: true,
                 body: result,
@@ -148,6 +164,14 @@ router.post(
             const result = await physicalMetricService.createBatchRecords(req.body, {
                 userId: req.user?.id,
                 coachCentreId
+            });
+            void auditLogService.logFromRequest(req, {
+                centreId: coachCentreId,
+                module: 'PHYSICAL_METRICS',
+                action: 'PHYSICAL_METRIC_BATCH_CREATED',
+                targetType: 'PlayerPhysicalRecord',
+                summary: `Recorded batch physical measurements (${result.length} record${result.length === 1 ? '' : 's'})`,
+                metadata: { count: result.length, recordedDate: req.body?.recordedDate }
             });
             return res.status(201).json({
                 success: true,
@@ -173,6 +197,15 @@ router.put(
                 userId: req.user?.id,
                 coachCentreId
             });
+            void auditLogService.logFromRequest(req, {
+                centreId: coachCentreId,
+                module: 'PHYSICAL_METRICS',
+                action: 'PHYSICAL_METRIC_UPDATED',
+                targetType: 'PlayerPhysicalRecord',
+                targetId: id,
+                targetLabel: result?.playerName || `Physical Record #${id}`,
+                summary: `Updated physical measurement record #${id}`
+            });
             return res.json({
                 success: true,
                 body: result,
@@ -189,10 +222,18 @@ router.delete(
     '/:id',
     authenticateJwt,
     requireRoles(['ADMIN', 'DIRECTOR']),
-    async (req, res, next) => {
+    async (req: AuthenticatedRequest, res, next) => {
         try {
             const id = parseInt(req.params.id, 10);
             const result = await physicalMetricService.deleteRecord(id);
+            void auditLogService.logFromRequest(req, {
+                module: 'PHYSICAL_METRICS',
+                action: 'PHYSICAL_METRIC_DELETED',
+                targetType: 'PlayerPhysicalRecord',
+                targetId: id,
+                severity: 'WARNING',
+                summary: `Deleted physical measurement record #${id}`
+            });
             return res.json({
                 success: true,
                 body: result,

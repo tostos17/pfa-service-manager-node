@@ -1,5 +1,6 @@
 import { Router, Response, NextFunction } from 'express';
 import { consentFormService } from '../service/ConsentFormService';
+import { auditLogService } from '../service/AuditLogService';
 import { authenticateJwt, requireRoles, AuthenticatedRequest } from '../middleware/auth';
 
 const router = Router();
@@ -46,6 +47,13 @@ router.get(
     async (req: AuthenticatedRequest, res: Response, next: NextFunction) => {
         try {
             const html = await consentFormService.getPrintableHtmlByPlayerIdentifier(req.params.playerId);
+            void auditLogService.logFromRequest(req, {
+                module: 'CONSENT_FORMS',
+                action: 'CONSENT_FORM_PRINTED',
+                targetType: 'ChildConsentForm',
+                targetId: req.params.playerId,
+                summary: `Generated printable consent form for player ${req.params.playerId}`
+            });
             res.setHeader('Content-Type', 'text/html; charset=utf-8');
             return res.send(html);
         } catch (err) {
@@ -85,6 +93,13 @@ router.get(
             }
             const formId = parseInt(req.params.id, 10);
             const html = await consentFormService.getPrintableHtmlById(formId);
+            void auditLogService.logFromRequest(req, {
+                module: 'CONSENT_FORMS',
+                action: 'CONSENT_FORM_PRINTED',
+                targetType: 'ChildConsentForm',
+                targetId: formId,
+                summary: `Generated printable consent form #${formId}`
+            });
             res.setHeader('Content-Type', 'text/html; charset=utf-8');
             return res.send(html);
         } catch (err) {

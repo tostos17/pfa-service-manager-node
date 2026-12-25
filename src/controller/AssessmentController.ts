@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import { assessmentService } from '../service/AssessmentService';
 import { academyCalendarService } from '../service/AcademyCalendarService';
+import { auditLogService } from '../service/AuditLogService';
 import { AppDataSource } from '../config/database';
 import { Coach } from '../model/Coach';
 import { authenticateJwt, requireRoles, AuthenticatedRequest, isCrossCentreRole } from '../middleware/auth';
@@ -96,6 +97,16 @@ router.post('/', authenticateJwt, requireRoles(['ADMIN', 'DIRECTOR', 'COACH']), 
             userId: req.user?.id,
             coachCentreId
         });
+        void auditLogService.logFromRequest(req, {
+            centreId: coachCentreId ?? (result?.centreId ? Number(result.centreId) : null),
+            module: 'ASSESSMENTS',
+            action: 'ASSESSMENT_CREATED',
+            targetType: 'PlayerAssessment',
+            targetId: result?.id,
+            targetLabel: result?.playerName || req.body?.playerId,
+            summary: `Recorded player assessment for ${result?.playerName || `player ${req.body?.playerId || ''}`}`.trim(),
+            metadata: { termId: req.body?.termId, totalScore: result?.totalScore }
+        });
         return res.status(201).json({
             success: true,
             body: result,
@@ -113,6 +124,14 @@ router.post('/batch', authenticateJwt, requireRoles(['ADMIN', 'DIRECTOR', 'COACH
         const result = await assessmentService.createBatchAssessments(req.body, {
             userId: req.user?.id,
             coachCentreId
+        });
+        void auditLogService.logFromRequest(req, {
+            centreId: coachCentreId,
+            module: 'ASSESSMENTS',
+            action: 'ASSESSMENT_BATCH_CREATED',
+            targetType: 'PlayerAssessment',
+            summary: `Submitted batch assessment score sheet (${result.length} player record${result.length === 1 ? '' : 's'})`,
+            metadata: { count: result.length, termId: req.body?.termId }
         });
         return res.status(201).json({
             success: true,
@@ -133,6 +152,16 @@ router.put('/:id', authenticateJwt, requireRoles(['ADMIN', 'DIRECTOR', 'COACH'])
             userId: req.user?.id,
             coachCentreId
         });
+        void auditLogService.logFromRequest(req, {
+            centreId: coachCentreId,
+            module: 'ASSESSMENTS',
+            action: 'ASSESSMENT_UPDATED',
+            targetType: 'PlayerAssessment',
+            targetId: id,
+            targetLabel: result?.playerName || `Assessment #${id}`,
+            summary: `Updated player assessment #${id}`,
+            metadata: { totalScore: result?.totalScore }
+        });
         return res.json({
             success: true,
             body: result,
@@ -144,10 +173,18 @@ router.put('/:id', authenticateJwt, requireRoles(['ADMIN', 'DIRECTOR', 'COACH'])
 });
 
 // Delete an assessment record (Admin & Director only)
-router.delete('/:id', authenticateJwt, requireRoles(['ADMIN', 'DIRECTOR']), async (req, res, next) => {
+router.delete('/:id', authenticateJwt, requireRoles(['ADMIN', 'DIRECTOR']), async (req: AuthenticatedRequest, res, next) => {
     try {
         const id = parseInt(req.params.id);
         const result = await assessmentService.deleteAssessment(id);
+        void auditLogService.logFromRequest(req, {
+            module: 'ASSESSMENTS',
+            action: 'ASSESSMENT_DELETED',
+            targetType: 'PlayerAssessment',
+            targetId: id,
+            severity: 'WARNING',
+            summary: `Deleted player assessment record #${id}`
+        });
         return res.json({
             success: true,
             body: result,

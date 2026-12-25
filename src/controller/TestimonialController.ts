@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import multer from 'multer';
 import { testimonialService } from '../service/TestimonialService';
+import { auditLogService } from '../service/AuditLogService';
 import { authenticateJwt, requireRoles, AuthenticatedRequest } from '../middleware/auth';
 import { AppError } from '../error/AppError';
 
@@ -70,6 +71,16 @@ router.post(
                 Number(req.user!.id),
                 req.body || {}
             );
+            void auditLogService.logFromRequest(req, {
+                centreId: created?.centreId ?? null,
+                module: 'TESTIMONIALS',
+                action: 'TESTIMONIAL_SUBMITTED',
+                targetType: 'ParentTestimonial',
+                targetId: created?.id,
+                targetLabel: created?.authorName,
+                summary: `Parent ${req.user?.username || req.user?.id} submitted a testimonial (rating ${created?.rating}/5)`,
+                metadata: { rating: created?.rating }
+            });
             return res.status(201).json({
                 success: true,
                 body: created,
@@ -94,6 +105,15 @@ router.put(
                 id,
                 req.body || {}
             );
+            void auditLogService.logFromRequest(req, {
+                centreId: updated?.centreId ?? null,
+                module: 'TESTIMONIALS',
+                action: 'TESTIMONIAL_UPDATED_BY_PARENT',
+                targetType: 'ParentTestimonial',
+                targetId: id,
+                targetLabel: updated?.authorName,
+                summary: `Parent ${req.user?.username || req.user?.id} updated testimonial #${id}`
+            });
             return res.json({
                 success: true,
                 body: updated,
@@ -113,6 +133,13 @@ router.delete(
         try {
             const id = parseIdParam(req.params.id);
             await testimonialService.deleteParentTestimonial(Number(req.user!.id), id);
+            void auditLogService.logFromRequest(req, {
+                module: 'TESTIMONIALS',
+                action: 'TESTIMONIAL_DELETED_BY_PARENT',
+                targetType: 'ParentTestimonial',
+                targetId: id,
+                summary: `Parent ${req.user?.username || req.user?.id} deleted testimonial #${id}`
+            });
             return res.json({
                 success: true,
                 message: 'Your testimonial has been removed.'
@@ -162,6 +189,16 @@ router.post(
                 req.user?.id ? Number(req.user.id) : undefined,
                 req.file
             );
+            void auditLogService.logFromRequest(req, {
+                centreId: created?.centreId ?? null,
+                module: 'TESTIMONIALS',
+                action: 'TESTIMONIAL_CREATED_BY_ADMIN',
+                targetType: 'ParentTestimonial',
+                targetId: created?.id,
+                targetLabel: created?.authorName,
+                summary: `Created testimonial #${created?.id} for '${created?.authorName}'`,
+                metadata: { status: created?.status, rating: created?.rating }
+            });
             return res.status(201).json({
                 success: true,
                 body: created,
@@ -178,12 +215,19 @@ router.put(
     '/admin/testimonials/reorder',
     authenticateJwt,
     requireRoles(['ADMIN', 'DIRECTOR']),
-    async (req, res, next) => {
+    async (req: AuthenticatedRequest, res, next) => {
         try {
             const orderedIds = Array.isArray(req.body?.orderedIds)
                 ? req.body.orderedIds.map(Number)
                 : [];
             const result = await testimonialService.reorderTestimonials(orderedIds);
+            void auditLogService.logFromRequest(req, {
+                module: 'TESTIMONIALS',
+                action: 'TESTIMONIAL_REORDERED',
+                targetType: 'ParentTestimonial',
+                summary: `Reordered ${orderedIds.length} parent testimonials`,
+                metadata: { orderedIds }
+            });
             return res.json({
                 success: true,
                 body: result,
@@ -209,6 +253,15 @@ router.put(
                 req.user?.id ? Number(req.user.id) : undefined,
                 req.file
             );
+            void auditLogService.logFromRequest(req, {
+                centreId: updated?.centreId ?? null,
+                module: 'TESTIMONIALS',
+                action: 'TESTIMONIAL_UPDATED_BY_ADMIN',
+                targetType: 'ParentTestimonial',
+                targetId: id,
+                targetLabel: updated?.authorName,
+                summary: `Updated parent testimonial #${id}`
+            });
             return res.json({
                 success: true,
                 body: updated,
@@ -232,6 +285,16 @@ router.patch(
                 req.body || {},
                 req.user?.id ? Number(req.user.id) : undefined
             );
+            void auditLogService.logFromRequest(req, {
+                centreId: updated?.centreId ?? null,
+                module: 'TESTIMONIALS',
+                action: 'TESTIMONIAL_MODERATED',
+                targetType: 'ParentTestimonial',
+                targetId: id,
+                targetLabel: updated?.authorName,
+                summary: `Moderated testimonial #${id} to ${updated.status}`,
+                metadata: { status: updated.status, moderationNote: req.body?.moderationNote ?? null }
+            });
             const actionMsg =
                 updated.status === 'APPROVED'
                     ? 'Testimonial approved and published.'
@@ -253,7 +316,7 @@ router.patch(
     '/admin/testimonials/:id/status',
     authenticateJwt,
     requireRoles(['ADMIN', 'DIRECTOR']),
-    async (req, res, next) => {
+    async (req: AuthenticatedRequest, res, next) => {
         try {
             const id = parseIdParam(req.params.id);
             const flags: { isActive?: boolean; isFeatured?: boolean } = {};
@@ -276,6 +339,16 @@ router.patch(
             }
 
             const updated = await testimonialService.updateFlags(id, flags);
+            void auditLogService.logFromRequest(req, {
+                centreId: updated?.centreId ?? null,
+                module: 'TESTIMONIALS',
+                action: 'TESTIMONIAL_DISPLAY_FLAGS_UPDATED',
+                targetType: 'ParentTestimonial',
+                targetId: id,
+                targetLabel: updated?.authorName,
+                summary: `Updated display flags on testimonial #${id}`,
+                metadata: flags
+            });
             return res.json({
                 success: true,
                 body: updated,
@@ -291,10 +364,18 @@ router.delete(
     '/admin/testimonials/:id',
     authenticateJwt,
     requireRoles(['ADMIN', 'DIRECTOR']),
-    async (req, res, next) => {
+    async (req: AuthenticatedRequest, res, next) => {
         try {
             const id = parseIdParam(req.params.id);
             await testimonialService.deleteTestimonial(id);
+            void auditLogService.logFromRequest(req, {
+                module: 'TESTIMONIALS',
+                action: 'TESTIMONIAL_DELETED_BY_ADMIN',
+                targetType: 'ParentTestimonial',
+                targetId: id,
+                severity: 'WARNING',
+                summary: `Deleted parent testimonial #${id}`
+            });
             return res.json({
                 success: true,
                 message: 'Parent testimonial deleted.'

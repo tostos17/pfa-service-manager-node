@@ -1,5 +1,6 @@
 import { Router } from 'express';
 import { academyExpenseService } from '../service/AcademyExpenseService';
+import { auditLogService } from '../service/AuditLogService';
 import { authenticateJwt, requireRoles, AuthenticatedRequest } from '../middleware/auth';
 
 const router = Router();
@@ -10,6 +11,17 @@ router.post('/', async (req: AuthenticatedRequest, res, next) => {
     try {
         const currentAuthenticatedAdminId = req.user?.id || 1;
         const result = await academyExpenseService.recordExpense(req.body, currentAuthenticatedAdminId);
+        void auditLogService.logFromRequest(req, {
+            centreId: req.body?.centreId ? Number(req.body.centreId) : null,
+            module: 'EXPENSES',
+            action: 'EXPENSE_RECORDED',
+            targetType: 'AcademyExpense',
+            targetId: result?.id,
+            targetLabel: req.body?.title || req.body?.category,
+            severity: 'WARNING',
+            summary: `Recorded academy expense '${req.body?.title || req.body?.category || ''}' (${req.body?.amount ?? ''})`.trim(),
+            metadata: { category: req.body?.category, amount: req.body?.amount, centreId: req.body?.centreId }
+        });
         return res.json({ success: true, body: result });
     } catch (err) {
         next(err);
@@ -19,12 +31,23 @@ router.post('/', async (req: AuthenticatedRequest, res, next) => {
 router.patch('/:id/status', async (req: AuthenticatedRequest, res, next) => {
     try {
         const currentAuthenticatedAdminId = req.user?.id || 1;
+        const expenseId = parseInt(req.params.id);
         const status = (req.body.status || req.query.status) as string;
         const result = await academyExpenseService.evaluateExpenseStatus(
-            parseInt(req.params.id),
+            expenseId,
             status,
             currentAuthenticatedAdminId
         );
+        void auditLogService.logFromRequest(req, {
+            module: 'EXPENSES',
+            action: 'EXPENSE_STATUS_UPDATED',
+            targetType: 'AcademyExpense',
+            targetId: expenseId,
+            targetLabel: `Expense #${expenseId}`,
+            severity: 'WARNING',
+            summary: `Updated expense #${expenseId} status to ${status}`,
+            metadata: { status }
+        });
         return res.json({ success: true, body: result });
     } catch (err) {
         next(err);
