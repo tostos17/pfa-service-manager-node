@@ -16,16 +16,27 @@ const router = Router();
 // Base CRUD & Queries
 router.post('/', authenticateJwt, async (req: AuthenticatedRequest, res, next) => {
     try {
-        const { categoryId, ...matchData } = req.body;
-        const savedMatch = await matchService.createMatch(matchData, categoryId ? parseInt(categoryId) : undefined);
+        const { categoryId, centreId, ...matchData } = req.body;
+        const parsedCentreId =
+            centreId !== undefined && centreId !== null && String(centreId).trim() !== ''
+                ? parseInt(String(centreId), 10)
+                : centreId === null || centreId === ''
+                  ? null
+                  : undefined;
+        const savedMatch = await matchService.createMatch(
+            matchData,
+            categoryId ? parseInt(categoryId) : undefined,
+            parsedCentreId
+        );
         void auditLogService.logFromRequest(req, {
+            centreId: savedMatch.centre ? Number(savedMatch.centre.id) : null,
             module: 'MATCHES',
             action: 'MATCH_CREATED',
             targetType: 'Match',
             targetId: savedMatch.id,
             targetLabel: savedMatch.opponentName,
             summary: `Created match fixture vs ${savedMatch.opponentName} (${savedMatch.date || ''})`.trim(),
-            metadata: { venue: savedMatch.venue, type: savedMatch.type, categoryId }
+            metadata: { venue: savedMatch.venue, type: savedMatch.type, categoryId, centreId: parsedCentreId ?? null }
         });
         return res.json(mapToResponseDto(savedMatch));
     } catch (err) {
@@ -71,9 +82,19 @@ router.get('/:id(\\d+)', async (req, res, next) => {
 
 router.put('/:id(\\d+)', authenticateJwt, async (req: AuthenticatedRequest, res, next) => {
     try {
-        const { categoryId, ...matchData } = req.body;
+        const { categoryId, centreId, ...matchData } = req.body;
         const id = parseInt(req.params.id);
-        const match = await matchService.createMatch({ id, ...matchData }, categoryId ? parseInt(categoryId) : undefined);
+        const parsedCentreId =
+            centreId !== undefined && centreId !== null && String(centreId).trim() !== ''
+                ? parseInt(String(centreId), 10)
+                : centreId === null || centreId === ''
+                  ? null
+                  : undefined;
+        const match = await matchService.createMatch(
+            { id, ...matchData },
+            categoryId ? parseInt(categoryId) : undefined,
+            parsedCentreId
+        );
         void auditLogService.logFromRequest(req, {
             module: 'MATCHES',
             action: 'MATCH_UPDATED',
@@ -578,6 +599,9 @@ const mapToResponseDto = (match: Match) => {
         currentHalfStart: match.currentHalfStart || null,
         categoryId: match.category ? Number(match.category.id) : null,
         categoryName: match.category ? match.category.name : null,
+        centreId: match.centre ? Number(match.centre.id) : null,
+        centreCode: match.centre ? match.centre.code : null,
+        centreName: match.centre ? match.centre.name : null,
         photoUrls: match.photos ? match.photos.map((p) => p.photoUrl) : [],
         videoUrls: match.videos ? match.videos.map((v) => v.videoUrl) : []
     };

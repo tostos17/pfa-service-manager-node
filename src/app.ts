@@ -28,12 +28,14 @@ import testimonialRouter from './controller/TestimonialController';
 import consentFormRouter from './controller/ConsentFormController';
 import auditLogRouter from './controller/AuditLogController';
 import playerCvRouter from './controller/PlayerCvController';
+import teamPerformanceRouter from './controller/TeamPerformanceController';
 import { physicalMetricService } from './service/PhysicalMetricService';
 import { testimonialService } from './service/TestimonialService';
 import { consentFormService } from './service/ConsentFormService';
 import { billingService } from './service/BillingService';
 import { auditLogService } from './service/AuditLogService';
 import { playerCvService } from './service/PlayerCvService';
+import { teamPerformanceService } from './service/TeamPerformanceService';
 import { errorHandler } from './middleware/errorHandler';
 
 dotenv.config();
@@ -71,6 +73,7 @@ app.use('/api/v1/portal', portalRouter);
 app.use('/api/v1/admin/staff', staffRouter);
 app.use('/api/v1/admin/audit-logs', auditLogRouter);
 app.use('/api/v1/admin/player-cvs', playerCvRouter);
+app.use('/api/v1/admin/performance', teamPerformanceRouter);
 app.use('/api/v1/onboarding', parentOnboardingRouter);
 app.use('/api/v1/consent-forms', consentFormRouter);
 app.use('/api/v1/centres', centreRouter);
@@ -118,6 +121,11 @@ AppDataSource.initialize()
             await playerCvService.ensureTableExists();
         } catch (err) {
             console.error('Warning: failed to ensure player_cvs table on startup:', err);
+        }
+        try {
+            await teamPerformanceService.ensureMatchCentreColumnExists();
+        } catch (err) {
+            console.error('Warning: failed to ensure matches.centre_id column on startup:', err);
         }
         try {
             await AppDataSource.query('ALTER TABLE parents ALTER COLUMN email DROP NOT NULL');

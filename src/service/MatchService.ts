@@ -1,6 +1,7 @@
 import { AppDataSource } from '../config/database';
 import { Match, MatchType } from '../model/Match';
 import { Category } from '../model/Category';
+import { Centre } from '../model/Centre';
 import { Player } from '../model/Player';
 import { MatchEvent } from '../model/MatchEvent';
 import { MatchStateEvent } from '../model/MatchStateEvent';
@@ -140,9 +141,10 @@ export const formatActionEventDescription = (actionType: string, team: string, p
 };
 
 export class MatchService {
-    async createMatch(matchData: any, categoryId?: number) {
+    async createMatch(matchData: any, categoryId?: number, centreId?: number | null) {
         const matchRepository = AppDataSource.getRepository(Match);
         const categoryRepository = AppDataSource.getRepository(Category);
+        const centreRepository = AppDataSource.getRepository(Centre);
 
         const parsedHalfDuration =
             matchData.halfDuration !== undefined &&
@@ -182,6 +184,18 @@ export class MatchService {
             match.category = undefined;
         }
 
+        if (centreId !== undefined) {
+            if (centreId === null || isNaN(Number(centreId))) {
+                match.centre = null;
+            } else {
+                const centre = await centreRepository.findOne({ where: { id: Number(centreId) } });
+                if (!centre) {
+                    throw new Error(`Centre not found with ID: ${centreId}`);
+                }
+                match.centre = centre;
+            }
+        }
+
         return await matchRepository.save(match);
     }
 
@@ -189,7 +203,7 @@ export class MatchService {
         const matchRepository = AppDataSource.getRepository(Match);
         const match = await matchRepository.findOne({
             where: { id },
-            relations: ['category', 'photos', 'videos']
+            relations: ['category', 'centre', 'photos', 'videos']
         });
         if (!match) {
             throw new Error(`Match data records not found for ID: ${id}`);
@@ -199,12 +213,12 @@ export class MatchService {
 
     async getAllMatches() {
         const matchRepository = AppDataSource.getRepository(Match);
-        return await matchRepository.find({ relations: ['category', 'photos', 'videos'] });
+        return await matchRepository.find({ relations: ['category', 'centre', 'photos', 'videos'] });
     }
 
     async getLiveMatches() {
         const matchRepository = AppDataSource.getRepository(Match);
-        return await matchRepository.find({ where: { isLive: true }, relations: ['category', 'photos', 'videos'] });
+        return await matchRepository.find({ where: { isLive: true }, relations: ['category', 'centre', 'photos', 'videos'] });
     }
 
     async startMatch(matchId: number) {

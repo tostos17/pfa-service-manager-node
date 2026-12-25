@@ -489,8 +489,10 @@ export class AuditLogService {
                 .getRawMany(),
             repo
                 .createQueryBuilder('log')
-                .select('DISTINCT log.action', 'action')
+                .select('log.action', 'action')
                 .addSelect('log.module', 'module')
+                .groupBy('log.action')
+                .addGroupBy('log.module')
                 .orderBy('log.action', 'ASC')
                 .getRawMany(),
             repo

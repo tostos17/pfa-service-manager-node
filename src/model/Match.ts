@@ -1,5 +1,6 @@
 import { Entity, PrimaryGeneratedColumn, Column, ManyToOne, JoinColumn, ManyToMany, JoinTable, OneToMany } from 'typeorm';
 import { Category } from './Category';
+import { Centre } from './Centre';
 import { Player } from './Player';
 import { MatchEvent } from './MatchEvent';
 import { Goal } from './Goal';
@@ -20,6 +21,10 @@ export class Match {
     @ManyToOne(() => Category, (category) => category.matches, { nullable: true })
     @JoinColumn({ name: 'category_id' })
     category?: Category;
+
+    @ManyToOne(() => Centre, { nullable: true, onDelete: 'SET NULL' })
+    @JoinColumn({ name: 'centre_id' })
+    centre?: Centre | null;
 
     @Column({ name: 'opponent_name', nullable: false })
     opponentName!: string;
